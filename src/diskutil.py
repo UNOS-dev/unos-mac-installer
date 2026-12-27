@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: MIT
-import plistlib, subprocess, sys, logging
+import unos_run
+from unos_space import TOLERANCE, neighbour
+import plistlib, sys, logging
 from dataclasses import dataclass
 from util import *
 
@@ -18,7 +20,7 @@ class Partition:
     os: object = None
 
 class DiskUtil:
-    FREE_THRESHOLD = 16 * 1024 * 1024
+    FREE_THRESHOLD = TOLERANCE
     def __init__(self):
         self.verbose = "-v" in sys.argv
 
@@ -31,17 +33,17 @@ class DiskUtil:
             capture = True
         logging.debug(f"run: diskutil {args!r}")
         if capture:
-            p = subprocess.run(["diskutil"] + list(args), check=True,
-                               stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT)
+            p = unos_run.run(["diskutil"] + list(args), check=True,
+                               stdout=unos_run.PIPE,
+                               stderr=unos_run.STDOUT)
             logging.debug(f"process output: {p.stdout}")
         else:
-            subprocess.run(["diskutil"] + list(args), check=True)
+            unos_run.run(["diskutil"] + list(args), check=True)
 
     def get(self, *args):
         logging.debug(f"get: diskutil {args!r}")
-        result = subprocess.run(["diskutil"] + list(args),
-                                stdout=subprocess.PIPE, check=True)
+        result = unos_run.run(["diskutil"] + list(args),
+                                stdout=unos_run.PIPE, check=True)
         return plistlib.loads(result.stdout)
 
     def get_list(self):
@@ -100,29 +102,6 @@ class DiskUtil:
             except (KeyError, IndexError):
                 continue
         raise Exception("Could not find system disk")
-
-    def find_external_disks(self):
-        logging.info(f"DiskUtil.find_external_disks()")
-        disks = []
-        for name, dsk in self.disks.items():
-            try:
-                if dsk["VirtualOrPhysical"] == "Virtual":
-                    continue
-                if dsk["Internal"]:
-                    continue
-                if dsk["BusProtocol"] != "USB":
-                    continue
-                if not dsk["Writable"]:
-                    continue
-                if not dsk["WholeDisk"]:
-                    continue
-                if "usb-drd" not in dsk["DeviceTreePath"]:
-                    continue
-                disks.append(dsk)
-            except (KeyError, IndexError):
-                continue
-
-        return disks
 
     def get_partition_info(self, dev, refresh_apfs=False):
         logging.info(f"DiskUtil.get_partition_info({dev=!r}, {refresh_apfs=!r})")
@@ -192,14 +171,20 @@ class DiskUtil:
         self.get_apfs_list(part.container["ContainerReference"])
         part.container = self.ctnr_by_store[part.name]
 
-    def mount(self, target):
-        self.action("mount", target)
+    def mount(self, target, readonly=False):
+        info = self.get("info", "-plist", target)
+        if info.get("MountPoint"):
+            return info["MountPoint"]
+        if readonly:
+            self.action("mount", "readOnly", target)
+        else:
+            self.action("mount", target)
         info = self.get("info", "-plist", target)
         return info["MountPoint"]
 
     def remount_rw(self, target):
         logging.info(f"DiskUtil.remount_rw({target})")
-        subprocess.run(["mount", "-u", "-w", target], check=True)
+        unos_run.run(["mount", "-u", "-w", target], check=True)
 
     def addVolume(self, container, name, **kwargs):
         args = []
@@ -207,46 +192,22 @@ class DiskUtil:
             args.extend(["-" + k, v])
         try:
             self.action("apfs", "addVolume", container, "apfs", name, *args, verbose=True)
-        except subprocess.CalledProcessError as e:
+        except unos_run.CalledProcessError as e:
             if e.output is not None and b"Mounting APFS Volume" in e.output:
                 logging.warning(f"diskutil addVolume errored out spuriously, squelching: {e.output}")
             else:
                 raise
 
-    def partitionDisk(self, disk, fs, label, size):
-        logging.info(f"DiskUtil.wipe_disk({disk}, {fs}, {label}, {size}")
-        size = str(size)
-        assert fs.lower() == "apfs"
-
-        # diskutil likes to "helpfully" create an EFI partition for us...
-        self.action("partitionDisk", disk, "1", "GPT", "free", "free", "0", verbose=True)
-
-        self.get_list()
-        parts = self.get_partitions(disk)
-        assert len(parts) == 2 # EFI and free
-        part = parts[0]
-
-        # So re-format it as APFS...
-        self.action("eraseVolume", fs, label, part.name)
-        # And then grow it to the right size
-        self.action("apfs", "resizeContainer", part.name, size)
-        # Yes, this is silly.
-
-        part = self.get_partition_info(part.name, refresh_apfs=(fs == "apfs"))
-        logging.info(f"New partition: {part!r}")
-        return part
-
     def addPartition(self, after, fs, label, size):
         logging.info(f"DiskUtil.addPartition({after}, {fs}, {label}, {size})")
         size = str(size)
 
-        # diskutil can't create partitions on an empty disk...
-        if (after in self.disk_parts
-            and not self.disk_parts[after]["Partitions"]
-            and fs.lower() == "apfs"):
-            return self.partitionDisk(after, fs, label, size)
-
+        existing = set(self.list["AllDisks"])
+        expected = "Apple_APFS" if fs == "apfs" else fs.strip("%")
+        unos_run.check(["diskutil", "addPartition", after, fs, label, size])
+        self.journal.before(after, expected)
         self.action("addPartition", after, fs, label, size, verbose=True)
+        self.journal.created = True
 
         disk = after.rsplit("s", 1)[0]
 
@@ -255,9 +216,18 @@ class DiskUtil:
 
         for i, part in enumerate(parts):
             logging.info(f"Checking #{i} {part.name}...")
-            if part.name == after:
+            if not part.free and part.name == after:
                 logging.info(f"Found previous partition {part.name}...")
-                new_part = self.get_partition_info(parts[i + 1].name, refresh_apfs=(fs == "apfs"))
+                candidate = neighbour(parts, i)
+                if (candidate is None or candidate.free or candidate.name in existing or
+                        candidate.type != expected or abs(candidate.size - int(size)) > TOLERANCE):
+                    raise ValueError("Could not verify the new partition. Setup stopped.")
+                self.journal.after(candidate)
+                new_part = self.get_partition_info(candidate.name, refresh_apfs=(fs == "apfs"))
+                if (new_part.uuid != candidate.uuid or new_part.type != expected
+                        or new_part.size != candidate.size or new_part.offset != candidate.offset
+                        or new_part.name != candidate.name):
+                    raise ValueError("The new partition changed. Setup stopped.")
                 logging.info(f"New partition: {new_part!r}")
                 return new_part
 

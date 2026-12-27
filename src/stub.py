@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
+import unos_run
 import base64, hashlib, hmac, os, os.path, plistlib, shutil, sys, stat, struct
-import subprocess, urlcache, zipfile, logging, json, tempfile
+import urlcache, zipfile, logging, json, tempfile
 from urllib import request
 import osenum
 from cryptography.hazmat.primitives import serialization
@@ -49,11 +50,7 @@ class StubInstaller(PackageInstaller):
     def load_ipsw(self, ipsw_info):
         self.install_version = ipsw_info.version.split(maxsplit=1)[0]
 
-        base = os.environ.get("IPSW_BASE", None)
         url = ipsw_info.url
-        if base:
-            url = base + "/" + os.path.split(url)[-1]
-
         if not url.endswith(".ipsw"):
             self.is_ota = True
 
@@ -63,11 +60,11 @@ class StubInstaller(PackageInstaller):
             logging.info(f"IPSW URL: {url}")
 
         if url.startswith("http"):
-            p_progress("Downloading macOS OS package info...")
+            p_progress("Downloading Apple startup file information...")
             self.ucache = urlcache.URLCache(url)
             self.pkg = zipfile.ZipFile(self.ucache)
         else:
-            p_progress("Loading macOS OS package info...")
+            p_progress("Loading Apple startup file information...")
             self.pkg = zipfile.ZipFile(open(url, "rb"))
         self.flush_progress()
         logging.info(f"OS package opened")
@@ -93,7 +90,7 @@ class StubInstaller(PackageInstaller):
             if len(vols) > 1:
                 raise Exception(f"Multiple {role} volumes")
 
-        self.label = self.part.label or "Linux"
+        self.label = self.part.label or "UNOS"
         if not by_role.get(("Data",), None):
             if default_vol := by_role.get((), None):
                 self.dutil.changeVolumeRole(default_vol[0]["DeviceIdentifier"], "D")
@@ -138,7 +135,7 @@ class StubInstaller(PackageInstaller):
 
     def chflags(self, flags, path):
         logging.info(f"chflags {flags} {path}")
-        subprocess.run(["chflags", flags, path], check=True)
+        unos_run.run(["chflags", flags, path], check=True)
 
     def get_paths(self):
         self.resources = os.path.join(self.osi.system, "Finish Installation.app/Contents/Resources")
@@ -218,6 +215,7 @@ class StubInstaller(PackageInstaller):
 
     def repair(self, cur_os):
         self.get_paths()
+        self.dutil.remount_rw(self.osi.preboot)
         self.copy_admin_users(cur_os)
 
         if self.osi.attached_partitions:
@@ -323,7 +321,7 @@ class StubInstaller(PackageInstaller):
         logging.info(f"VGID: {self.osi.vgid}")
         logging.info(f"OS info: {self.osi}")
 
-        p_progress("Beginning stub OS install...")
+        p_progress("Preparing the UNOS startup volume...")
         identity = self.load_identity()
         sysver = plistlib.load(self.open("SystemVersion.plist"))
 
@@ -354,11 +352,11 @@ class StubInstaller(PackageInstaller):
         # Make the icon work
         try:
             logging.info(f"xattr -wx com.apple.FinderInfo .... {self.osi.system}")
-            subprocess.run(["xattr", "-wx", "com.apple.FinderInfo",
+            unos_run.run(["xattr", "-wx", "com.apple.FinderInfo",
                            "0000000000000000040000000000000000000000000000000000000000000000",
                            self.osi.system], check=True)
-        except:
-            p_error("Failed to apply extended attributes, logo will not work.")
+        except (OSError, unos_run.CalledProcessError):
+            p_warning("Could not set the UNOS icon.")
 
         fsctl_set_bootable(self.osi.system, True)
 
@@ -463,7 +461,6 @@ class StubInstaller(PackageInstaller):
         step2_sh = open("step2/step2.sh").read()
         step2_sh = step2_sh.replace("##DISTRO##", DISTRO)
         step2_sh = step2_sh.replace("##VGID##", self.osi.vgid)
-        step2_sh = step2_sh.replace("##PREBOOT##", self.osi.preboot_vgid)
         with open(self.step2_sh, "w") as fd:
             fd.write(step2_sh)
         os.chmod(self.step2_sh, 0o755)
@@ -475,7 +472,7 @@ class StubInstaller(PackageInstaller):
             os.remove(self.iapm_dis_path)
 
         print()
-        p_success("Stub OS installation complete.")
+        p_success("The startup volume is ready.")
         logging.info("Stub OS installed")
         print()
 
@@ -523,10 +520,12 @@ class StubInstaller(PackageInstaller):
                 os.symlink(os.path.join("..", path),
                            os.path.join(fud_dir, key + ".im4p"))
 
+        if not self.osi.recovery:
+            self.osi.recovery = self.dutil.mount(self.osi.rec_vgid, readonly=True)
         img = os.path.join(self.osi.recovery, self.osi.vgid,
                            "usr/standalone/firmware/arm64eBaseSystem.dmg")
         logging.info("Attaching recovery ramdisk")
-        subprocess.run(["hdiutil", "attach", "-quiet", "-readonly", "-mountpoint", "recovery", img],
+        unos_run.run(["hdiutil", "attach", "-quiet", "-readonly", "-mountpoint", "recovery", img],
                        check=True)
         logging.info("Collecting WiFi firmware")
         col = WiFiFWCollection("recovery/usr/share/firmware/wifi/")
@@ -536,7 +535,10 @@ class StubInstaller(PackageInstaller):
         pkg.add_files(sorted(col.files()))
         logging.info("Collecting Multitouch firmware")
         col = MultitouchFWCollection("fud_firmware/")
-        pkg.add_files(sorted(col.files()))
+        files = sorted(col.files())
+        self.trackpads = {name: fw.data for name, fw in files
+                          if name.startswith("apple/tpmtfw-") and name.endswith(".bin")}
+        pkg.add_files(files)
         logging.info("Collecting ISP firmware")
         col = ISPFWCollection("recovery/usr/sbin/")
         pkg.add_files(sorted(col.files()))
@@ -552,7 +554,7 @@ class StubInstaller(PackageInstaller):
             os.makedirs(f"{tmpdir}/apple")
             for name, fwf in als_files:
                 open(f"{tmpdir}/{name}", "wb").write(fwf.data)
-            subprocess.run(["tar", "czf", "all_firmware.tar.gz",
+            unos_run.run(["tar", "czf", "all_firmware.tar.gz",
                             "fud_firmware",
                             "-C", "recovery/usr/share", "firmware",
                             "-C", "../../usr/sbin", "appleh13camerad",
@@ -561,7 +563,7 @@ class StubInstaller(PackageInstaller):
                             ], check=True)
         self.copy_idata.append(("all_firmware.tar.gz", "all_firmware.tar.gz"))
         logging.info("Detaching recovery ramdisk")
-        subprocess.run(["hdiutil", "detach", "-quiet", "recovery"])
+        unos_run.run(["hdiutil", "detach", "-quiet", "recovery"])
 
     def collect_installer_data(self, path, merge_stub_info=False):
         p_progress("Collecting installer data...")

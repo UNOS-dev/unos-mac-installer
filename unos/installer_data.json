@@ -1,0 +1,23 @@
+{
+  "os_list": [
+    {
+      "name": "UNOS startup from USB",
+      "default_os_name": "UNOS",
+      "boot_object": "m1n1.bin",
+      "next_object": "m1n1/boot.bin",
+      "package": "unos-boot.zip",
+      "supported_fw": ["13.5", "14.8.3"],
+      "partitions": [
+        {
+          "name": "EFI",
+          "type": "EFI",
+          "size": "500MB",
+          "format": "fat",
+          "source": "esp",
+          "copy_firmware": true,
+          "copy_installer_data": true
+        }
+      ]
+    }
+  ]
+}

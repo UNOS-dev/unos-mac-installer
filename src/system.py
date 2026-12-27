@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
-import base64, plistlib, struct, subprocess, logging, json
+import unos_run
+import base64, plistlib, struct, logging, json
 
 from util import *
 
@@ -9,13 +10,13 @@ class SystemInfo:
         self.fetch()
 
     def fetch(self):
-        result = subprocess.run(["ioreg", "-alp", "IODeviceTree"],
-                                stdout=subprocess.PIPE, check=True)
+        result = unos_run.run(["ioreg", "-alp", "IODeviceTree"],
+                                stdout=unos_run.PIPE, check=True)
 
         self.ioreg = plistlib.loads(self.sanitize_xml(result.stdout))
 
-        result = subprocess.run(["ioreg", "-alp", "IOService"],
-                                stdout=subprocess.PIPE, check=True)
+        result = unos_run.run(["ioreg", "-alp", "IOService"],
+                                stdout=unos_run.PIPE, check=True)
         self.ioservice = plistlib.loads(self.sanitize_xml(result.stdout))
 
         for dt in self.ioreg["IORegistryEntryChildren"]:
@@ -56,12 +57,12 @@ class SystemInfo:
             if not vgid:
                 continue
             try:
-                bputil_info = subprocess.run(["bputil", "-d", "-v",
+                bputil_info = unos_run.run(["bputil", "-d", "-v",
                                               vgid],
                                              check=True,
                                              capture_output=True).stdout
                 break
-            except subprocess.CalledProcessError:
+            except unos_run.CalledProcessError:
                 continue
 
         self.boot_mode = "Unknown"
@@ -80,8 +81,8 @@ class SystemInfo:
         self.sfr_full_ver = self.get_restore_version("/System/Volumes/iSCPreboot/SFR/current/RestoreVersion.plist")
 
         self.login_user = None
-        scout = subprocess.run(["scutil"], input=b"show State:/Users/ConsoleUser\n",
-                               stdout=subprocess.PIPE).stdout.strip()
+        scout = unos_run.run(["scutil"], input=b"show State:/Users/ConsoleUser\n",
+                               stdout=unos_run.PIPE).stdout.strip()
         for line in scout.split(b"\n"):
             if b"kCGSSessionUserNameKey : " in line:
                 consoleuser = line.split(b"kCGSSessionUserNameKey : ")[1].decode("ascii")
@@ -104,8 +105,8 @@ class SystemInfo:
                     self.sros_ver, self.sros_build = self.get_version(os.path.join(base, p, "SystemVersion.plist"))
 
     def get_nvram_data(self):
-        nvram_data = subprocess.run(["nvram", "-p"],
-                                    stdout=subprocess.PIPE, check=True).stdout
+        nvram_data = unos_run.run(["nvram", "-p"],
+                                    stdout=unos_run.PIPE, check=True).stdout
 
         self.nvram = {}
 

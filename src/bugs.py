@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
-import subprocess, json, datetime, logging, sys
+import unos_run
+import json, datetime, logging, sys
 from util import *
 
 BUGGY_SFR_MIN = "14.0"
@@ -25,7 +26,7 @@ PROMOTION_DEVICES = {
 }
 
 def get_boottime():
-    p = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, check=True)
+    p = unos_run.run(["sysctl", "-n", "kern.boottime"], capture_output=True, check=True)
     ts = int(p.stdout.split(b"sec = ")[1].split(b",")[0])
     dt = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc)
     logging.info(f"System boot time: {dt}")
@@ -34,7 +35,7 @@ def get_boottime():
 def get_logs(start, process):
     logging.info(f"Getting {process} system logs")
     start_ts = int(start.timestamp())
-    p = subprocess.run(["log", "show", "-p", process,
+    p = unos_run.run(["log", "show", "-p", process,
                         "--start", f"@{start_ts}", "--style", "json",
                         "--timezone", "utc"],
                        capture_output=True, check=True)

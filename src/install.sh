@@ -19,41 +19,26 @@ export SSL_CERT_FILE=$PWD/Frameworks/Python.framework/Versions/Current/etc/opens
 export PATH="$PWD/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 
-set +e
-macos_ver=$(/usr/libexec/PlistBuddy -c "Print :ProductVersion" \
-	/System/Library/CoreServices/SystemVersion.plist)
-res=$?
-set -e
-
-if [ "$res" -ne 0 ] || [ -z "$macos_ver" ]; then
-    echo "Unable to determine macOS version. Please report a bug."
+version=$(sw_vers -productVersion)
+major=${version%%.*}
+minor=${version#*.}
+if [ "$major" -lt 13 ] || { [ "$major" -eq 13 ] && [ "${minor%%.*}" -lt 5 ]; }; then
+    echo "Please update to macOS 13.5 or later."
     exit 1
 fi
-
-if [ "${macos_ver%%.*}" -lt 12 ]; then
-    echo "This installer requires macOS 12.3 or later."
-    exit 1
+if [ "$(arch)" != arm64 ]; then
+    if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || :)" != 1 ] &&
+       [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || :)" != 1 ]; then
+        echo "Setup needs a Mac with Apple silicon (M1, M2 or M3)."
+        exit 1
+    fi
+    exec arch -arm64 /usr/bin/env "UNOS_DRY_RUN=${UNOS_DRY_RUN:-0}" ./install.sh "$@"
 fi
 
-if ! arch -arm64 ls >/dev/null 2>/dev/null; then
-    echo
-    echo "Looks like this is an Intel Mac!"
-    echo "Sorry, Asahi Linux only supports Apple Silicon machines."
-    echo "May we interest you in https://t2linux.org/ instead?"
-    exit 1
-fi
-
-if [ $(arch) != "arm64" ]; then
-    echo
-    echo "You're running the installer in Intel mode under Rosetta!"
-    echo "Don't worry, we can fix that for you. Switching to ARM64 mode..."
-
-    # This loses env vars in some security states, so just re-launch ourselves
-    exec arch -arm64 ./install.sh
-fi
-
+export REPO_BASE=.
+export PYTHONDONTWRITEBYTECODE=1
 $python -m venv venv
-venv/bin/pip3 install *.whl
+venv/bin/pip3 install --no-index --no-cache-dir --disable-pip-version-check *.whl
 
 
 exec </dev/tty >/dev/tty 2>/dev/tty

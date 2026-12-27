@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
-import re, logging, sys, os, stat, shutil, struct, subprocess, threading, zlib, time, hashlib, lzma
+import unos_run
+import re, logging, sys, os, stat, shutil, struct, threading, zlib, time, hashlib, lzma
 from ctypes import *
 
 if sys.platform == 'darwin':
@@ -10,8 +11,8 @@ else:
 COMPRESSION_LZFSE = 0x801
 CHUNK_SIZE = 0x10000
 
-DISTRO = os.environ.get("DISTRO", "Asahi Linux")
-DISTRO_DOCS = os.environ.get("DISTRO_DOCS", "https://alx.sh/w")
+DISTRO = os.environ.get("DISTRO", "UNOS")
+DISTRO_DOCS = os.environ.get("DISTRO_DOCS", "https://unos.dev")
 
 def ssize(v):
     suffixes = ["B", "KB", "MB", "GB", "TB"]
@@ -253,10 +254,10 @@ class PackageInstaller:
             aea.stdin.write(data)
         aea.stdin.close()
     def aea_filter(self, stream, size, chunk_size, aea_key, dec_size):
-        aea = subprocess.Popen(
+        aea = unos_run.popen(
             ["aea", "decrypt", "-key-value", "base64:" + aea_key],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE)
+            stdin=unos_run.PIPE,
+            stdout=unos_run.PIPE)
         th = threading.Thread(target=self.feed_aea, args=(stream, size, chunk_size, aea), daemon=True)
         th.start()
         done = 0
@@ -309,7 +310,7 @@ class PackageInstaller:
             res_fork.seek(0)
             for v in table:
                 res_fork.write(struct.pack('<I', v))
-        subprocess.run(["xattr", "-wx", "com.apple.decmpfs",
+        unos_run.run(["xattr", "-wx", "com.apple.decmpfs",
                         "66706D630C000000" + "".join(f"{((size >> 8*i) & 0xff):02x}" for i in range(8)),
                         path], check=True)
         os.chflags(path, stat.UF_COMPRESSED)
@@ -372,7 +373,8 @@ class PackageInstaller:
             if not name.startswith(src):
                 continue
             subpath = name[len(src):]
-            assert subpath[0:1] != "/"
+            if subpath.startswith("/") or ".." in subpath.split("/"):
+                raise ValueError("Unexpected path in startup files.")
 
             destpath = os.path.join(dest, subpath)
 
@@ -384,12 +386,16 @@ class PackageInstaller:
                     os.unlink(destpath)
                 os.symlink(link, destpath)
             else:
+                # A ZIP can omit the directory entries for nested files.
+                os.makedirs(os.path.dirname(destpath), exist_ok=True)
                 self._extract_file(name, destpath)
 
             if self.verbose:
                 self.flush_progress()
 c_fsctl = None
 def fsctl_apfs_bootable(path, cmd):
+    if cmd:
+        unos_run.changing(f"set startup flag on {path}")
     global c_fsctl
     if c_fsctl is None:
         sysdll = CDLL("libSystem.B.dylib", use_errno=True)

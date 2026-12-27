@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: MIT
-import os, os.path, plistlib, subprocess, logging
+import unos_run
+import os, os.path, plistlib, logging
 from dataclasses import dataclass
 
 import m1n1
+from unos_space import neighbour
 from util import *
 
 UUID_SROS = "3D3287DE-280D-4619-AAAB-D97469CA9C71"
@@ -75,7 +77,7 @@ class OSEnum:
             if p.type == "Apple_APFS_Recovery":
                 self.collect_recovery(p)
             else:
-                self.collect_part(p)
+                self.collect_part(p, inspect=True)
 
         for i, p in enumerate(parts):
             if len(p.os) != 1:
@@ -83,19 +85,10 @@ class OSEnum:
             os = p.os[0]
             if not os.stub:
                 continue
-            try:
-                efi = parts[i + 1]
-            except IndexError:
-                continue
-
-            if efi.type != "EFI":
+            efi = neighbour(parts, i)
+            if efi is None or efi.free or efi.type != "EFI":
                 continue
             os.attached_partitions = [efi]
-            for j in range(i + 2, min(len(parts), i + 5)):
-                q = parts[j]
-                if q.type != "Linux Filesystem":
-                    continue
-                os.attached_partitions.append(q)
 
     def collect_recovery(self, part):
         logging.info(f"OSEnum.collect_recovery(part={part.name})")
@@ -122,7 +115,7 @@ class OSEnum:
             logging.info(f" Found FROS: {os}")
             part.os.append(os)
 
-    def collect_part(self, part):
+    def collect_part(self, part, inspect=False):
         logging.info(f"OSEnum.collect_part(part={part.name})")
         if part.container is None:
             return
@@ -172,29 +165,22 @@ class OSEnum:
                     snapshots = volume["MountedSnapshots"]
                     if volume["DeviceIdentifier"] == system and len(snapshots) == 1:
                         volumes = dict(volumes)
-                        volumes["System"]["DeviceIdentifier"] = snapshots[0]["SnapshotBSD"]
+                        volumes["System"] = dict(volumes["System"], SnapshotBSD=snapshots[0]["SnapshotBSD"])
 
-            os = self.collect_os(part, volumes, vgid)
+            os = self.collect_os(part, volumes, vgid, inspect)
             logging.info(f" Found {os}")
             part.os.append(os)
 
         return part.os
 
-    def collect_os(self, part, volumes, vgid):
+    def collect_os(self, part, volumes, vgid, inspect):
         logging.info(f"OSEnum.collect_os(part={part.name}, vgid={vgid})")
-        mounts = {}
-
-        for role in ("Preboot", "Recovery", "System"):
-            mounts[role] = self.dutil.mount(volumes[role]["DeviceIdentifier"])
-            logging.info(f"  mounts[{role}]: {mounts[role]}")
-
-        # Data will fail to mount for FileVault-enabled OSes; ignore that.
-        try:
-            mounts["Data"] = self.dutil.mount(volumes["Data"]["DeviceIdentifier"])
-            logging.info(f"  mounts[Data]: {mounts['Data']}")
-        except:
-            mounts["Data"] = None
-            logging.info(f"  Failed to mount Data (FileVault?)")
+        # Scanning needs no Data or Recovery mount. Leave other systems read-only.
+        mounts = {"Data": None, "Recovery": None}
+        roles = ("Preboot", "System") if inspect else ("Preboot", "System", "Recovery", "Data")
+        for role in roles:
+            device = volumes[role].get("SnapshotBSD", volumes[role]["DeviceIdentifier"])
+            mounts[role] = self.dutil.mount(device, readonly=inspect)
 
         rec_vgid = volumes["Recovery"]["APFSVolumeUUID"]
         preboot_vgid = volumes["Preboot"]["APFSVolumeUUID"]
@@ -234,7 +220,7 @@ class OSEnum:
 
         try:
             bps = self.bputil("-d", "-v", vgid)
-        except subprocess.CalledProcessError:
+        except unos_run.CalledProcessError:
             logging.warning(f"  bputil failed")
             return osi
 
@@ -264,7 +250,7 @@ class OSEnum:
         return osi
 
     def bputil(self, *args):
-        result = subprocess.run(["bputil"] + list(args),
-                                stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, check=True)
+        result = unos_run.run(["bputil"] + list(args),
+                                stdout=unos_run.PIPE,
+                                stderr=unos_run.PIPE, check=True)
         return result.stdout
