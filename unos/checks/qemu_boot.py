@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Start the QEMU build of our U-Boot and look at its screen. Changes no real disk.
+
+    python3 unos/checks/qemu_boot.py U-BOOT.BIN CASE OUT [--loader BOOTAA64.EFI]
+
+CASE is hello (a stick whose program prints a line and returns), none (no
+stick), prompt (a key during the countdown) or unos (needs a UNOS loader).
+Pictures and serial.log go to OUT. Needs QEMU, mtools and dtc.
+"""
+import argparse
+import json
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import tempfile
+import time
+
+
+def make_stick(path, loader, mib=256):
+    """A Master Boot Record disk with one FAT32 partition, as Disk Utility makes."""
+    start, total = 2048, mib * 2048
+    with open(path, "wb") as f:
+        f.truncate(mib << 20)
+        f.seek(446)
+        f.write(struct.pack("<B3sB3sII", 0, b"\xfe\xff\xff", 0x0c, b"\xfe\xff\xff", start, total - start))
+        f.seek(510)
+        f.write(b"\x55\xaa")
+    where = f"{path}@@{start * 512}"
+    subprocess.run(["mformat", "-i", where, "-F", "-T", str(total - start), "-h", "255", "-s", "63", "::"], check=True)
+    subprocess.run(["mmd", "-i", where, "::/EFI", "::/EFI/BOOT"], check=True)
+    subprocess.run(["mcopy", "-i", where, loader, "::/EFI/BOOT/BOOTAA64.EFI"], check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("uboot", type=Path)
+    parser.add_argument("case", choices=["hello", "none", "prompt", "unos"])
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--loader", type=Path)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    log = args.out / "serial.log"
+    base = ["qemu-system-aarch64", "-cpu", "max", "-m", "4G", "-display", "none"]
+    kind = "virt,virtualization=on,gic-version=3"
+    with tempfile.TemporaryDirectory(dir="/tmp") as scratch:
+        folder = Path(scratch)
+        # As m1n1 does it: U-Boot starts at EL2, and the tree names a Mac.
+        tree = folder / "mac.dtb"
+        subprocess.run([*base, "-machine", f"{kind},dumpdtb={tree}"], check=True, capture_output=True)
+        subprocess.run(["fdtput", "-t", "s", tree, "/", "compatible", "linux,dummy-virt", "apple,arm-platform"], check=True)
+        extra = []
+        if args.loader:
+            make_stick(folder / "stick.img", args.loader)
+            extra = ["-drive", f"if=none,id=stick,format=raw,file={folder}/stick.img", "-device", "usb-storage,drive=stick"]
+        vm = subprocess.Popen([*base, "-machine", kind, "-dtb", tree, "-accel", "tcg,thread=multi", "-bios", args.uboot,
+                               "-serial", f"file:{log}", "-device", "bochs-display", "-device", "qemu-xhci",
+                               "-device", "usb-kbd", *extra, "-qmp", f"unix:{folder}/q,server=on,wait=off", "-no-reboot"])
+        try:
+            while True:
+                if vm.poll() is not None:
+                    raise RuntimeError("QEMU stopped at once")
+                link = socket.socket(socket.AF_UNIX)
+                try:
+                    link.connect(str(folder / "q"))
+                    break
+                except OSError:
+                    link.close()
+                    time.sleep(.1)
+            stream = link.makefile("rw")
+            stream.readline()
+
+            def ask(what, **arguments):
+                stream.write(json.dumps({"execute": what, "arguments": arguments}) + "\n")
+                stream.flush()
+                while "event" in (answer := json.loads(stream.readline())):
+                    pass
+                if "error" in answer:
+                    raise RuntimeError(answer)
+
+            def picture(name):
+                ask("screendump", filename=str(args.out.resolve() / name), format="png")
+
+            def press(*keys):
+                for key in keys:
+                    ask("send-key", keys=[{"type": "qcode", "data": key}])
+                    time.sleep(.3)
+
+            def wait(text, count=1, limit=90):
+                end = time.time() + limit
+                while log.read_text(errors="replace").count(text) < count:
+                    if time.time() > end or vm.poll() is not None:
+                        picture("failed.png") if vm.poll() is None else None
+                        raise RuntimeError(f"no {text!r}:\n" + log.read_text(errors="replace")[-2000:])
+                    time.sleep(.2)
+            ask("qmp_capabilities")
+            if args.case == "prompt":
+                wait("Hit any key")
+                press("spc")
+                wait("=>")
+                press("v", "e", "r", "s", "i", "o", "n", "ret")
+                time.sleep(2)
+                picture("prompt.png")
+            elif args.case == "unos":
+                wait("Hit any key")
+                for i in range(1, 25):
+                    picture(f"{i:02}.png")
+                    time.sleep(2)
+            else:
+                wait("Hit any key")
+                picture("1-searching.png")
+                if args.case == "hello":
+                    wait("Hello, world!")
+                    wait("UNOS did not start")
+                    time.sleep(1)
+                    picture("2-did-not-start.png")
+                    ask("query-status")
+                    press("spc")
+                    vm.wait(timeout=20)  # -no-reboot turns its restart into an exit
+                else:
+                    for i in (1, 2):
+                        wait("No UNOS stick found", i)
+                        time.sleep(1)
+                        picture(f"{i + 1}-round-{i}.png")
+                        press("spc")
+            print("PASS", args.case)
+        finally:
+            vm.kill()
+            vm.wait()
+
+
+if __name__ == "__main__":
+    main()

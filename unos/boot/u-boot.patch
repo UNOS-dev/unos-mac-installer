@@ -5,7 +5,7 @@ SPDX-License-Identifier: GPL-2.0+
 diff --git a/board/apple/mac/mac.env b/board/apple/mac/mac.env
 --- a/board/apple/mac/mac.env
 +++ b/board/apple/mac/mac.env
-@@ -1,4 +1,12 @@
+@@ -1,4 +1,15 @@
  stdin=serial,usbkbd,spikbd,mtpkbd
 -stdout=vidconsole,serial
 -stderr=vidconsole,serial
@@ -17,20 +17,24 @@ diff --git a/board/apple/mac/mac.env b/board/apple/mac/mac.env
 +unos_retry=bootflow select; run unos_show;
 +    pause 'No UNOS stick found. Plug it into a USB-C port, then press any key to try again. To start macOS, hold the power button.';
 +    setenv stdout serial; setenv stderr serial; usb reset
++unos_failed=run unos_show;
++    pause 'UNOS did not start. Press any key to restart this Mac. To start macOS, hold the power button.';
++    reset
 +unos_boot=while true; do
-+    bootmeth order efi && bootflow scan && bootflow select 0 &&
-+    run unos_show && bootflow boot;
++    if bootmeth order efi && bootflow scan && bootflow select 0; then
++    run unos_show; bootflow boot; run unos_failed; fi;
 +    run unos_retry; done
 diff --git a/configs/apple_m1_defconfig b/configs/apple_m1_defconfig
 --- a/configs/apple_m1_defconfig
 +++ b/configs/apple_m1_defconfig
-@@ -7,7 +7,8 @@
+@@ -7,7 +7,9 @@
  CONFIG_BOOTDELAY=1
  # CONFIG_AUTOBOOT_KEYED is not set
  # CONFIG_AUTOBOOT_MENU_SHOW is not set
 -CONFIG_BOOTCOMMAND="bootflow scan -b"
 +CONFIG_BOOTCOMMAND="run unos_boot"
 +CONFIG_CMD_PAUSE=y
++# CONFIG_VIDEO_LOGO is not set
  CONFIG_USE_PREBOOT=y
  CONFIG_SYS_CBSIZE=256
  CONFIG_SYS_PBSIZE=276

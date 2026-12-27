@@ -101,13 +101,13 @@ the pinned input, substituting only the chosen gzip in custom mode.
   UNOS therefore gets the stick's own FAT volume as its boot device.
   Use one bootable USB stick. This selects the first USB EFI entry and
   does not verify its identity or enforce a filesystem type.
-* An empty scan, failed launch or returning application runs unos_retry.
-  Bare bootflow select drops the old selection before USB devices go away.
-  Restore both outputs for pause and wait for one key. Set both to serial
-  before usb reset. The next loop does a fresh scan and restores both
-  outputs again before boot. common/usb_kbd.c reuses the unchanged stdin
-  list when the USB keyboard registers again. The fake shell check covers
-  a returned application, an empty scan and another launch.
+* An empty scan runs unos_retry: both outputs on for the message, a key,
+  both back to serial, usb reset and a fresh scan. Bare bootflow select
+  drops the old selection before the USB devices go away.
+* A loader that fails or returns runs unos_failed: a message, a key and a
+  full restart. In QEMU, usb reset after an EFI program had run stopped
+  U-Boot with a memory check (dlmalloc do_check_chunk).
+* VIDEO_LOGO is off. It would draw U-Boot's submarine at the top right.
 * A countdown key skips bootcmd entirely in common/autoboot.c. The
   two-line common/main.c hook runs unos_show before cli_loop for that
   case and any other return to the prompt. The hook is conditional on
@@ -116,33 +116,16 @@ the pinned input, substituting only the chosen gzip in custom mode.
 ## QEMU checks for the reviewer
 
 Build with `unos/boot/build-u-boot.sh qemu`. qemu.config adds a PCI USB
-controller, keyboard, storage and Bochs video and uses the Apple delay
-and command. The build keeps QEMU's memory addresses and stdin and
-copies the actual patched environment commands. Only the QEMU build
-stages U-Boot's own lib/efi_loader/helloworld.efi as
-build-qemu/conout/EFI/BOOT/BOOTAA64.EFI. QEMU presents that directory
-as a read-only virtual FAT stick. Run from the repository root with
-a graphical display.
+controller, keyboard, storage and video and uses the Apple delay and
+command. The environment commands are the patched Apple ones. Then run
 
 ```sh
-qemu-system-aarch64 -machine virt -cpu cortex-a57 -m 1024 \
-  -bios build-qemu/u-boot/u-boot.bin -serial stdio -monitor none \
-  -device VGA -device qemu-xhci,id=xhci -device usb-kbd,bus=xhci.0 \
-  -drive if=none,id=stick,file=fat:build-qemu/conout,format=raw,readonly=on \
-  -device usb-storage,bus=xhci.0,drive=stick
+python3 unos/checks/qemu_boot.py U-BOOT.BIN none OUT
+python3 unos/checks/qemu_boot.py U-BOOT.BIN prompt OUT
+python3 unos/checks/qemu_boot.py U-BOOT.BIN hello OUT --loader build-qemu/conout/EFI/BOOT/BOOTAA64.EFI
+python3 unos/checks/qemu_boot.py U-BOOT.BIN unos OUT --loader UNOS-BOOTAA64.EFI
 ```
 
-1. Watch the **graphical window**. The search should be quiet there.
-   Require `Hello, world!` on screen. The app writes it through
-   systab->con_out->output_string. Serial output alone fails this test.
-   Check the file path and USB partition in the app's boot device output.
-2. The app exits back to U-Boot. At the retry message press a key in
-   the window. Require a fresh greeting on screen after the USB reset.
-3. Repeat without the last two options. Expect the retry message and
-   no greeting. Press a key twice, waiting for the message each time.
-4. Restart and interrupt the countdown. Check that the prompt is visible
-   and accepts input. For a full UNOS test replace the -drive argument
-   with `if=none,id=stick,file=stick.img,format=raw,snapshot=on` using a
-   partitioned USB image. Check graphics and keyboard input in UNOS.
-
+and look at the pictures: nothing while searching, each message on the
+screen, the greeting on the screen, a usable prompt, and the UNOS desktop.
 QEMU has no m1n1 logo and cannot verify Apple's display handoff.

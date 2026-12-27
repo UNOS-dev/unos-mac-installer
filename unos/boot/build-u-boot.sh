@@ -45,6 +45,7 @@ for setting in CMD_PAUSE HUSH_PARSER CMD_USB CMD_RUN CMD_BOOTMETH CMD_BOOTFLOW_F
                BOOTMETH_EFILOADER USB_KEYBOARD USB_STORAGE VIDEO NO_FB_CLEAR CONSOLE_MUX SYS_CONSOLE_IS_IN_ENV; do
     grep -Fx "CONFIG_$setting=y" .config || { echo "Missing CONFIG_$setting" >&2; exit 1; }
 done
+grep -Fx '# CONFIG_VIDEO_LOGO is not set' .config
 grep -Fx 'CONFIG_BOOTDELAY=1' .config
 grep -Fx 'CONFIG_BOOTCOMMAND="run unos_boot"' .config
 grep -Fx 'CONFIG_PREBOOT="usb start"' .config
