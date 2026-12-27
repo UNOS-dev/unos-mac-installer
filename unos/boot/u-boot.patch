@@ -1,0 +1,48 @@
+UNOS Setup for Mac, 2026-12-26. Restrict automatic boot to USB EFI,
+restore screen output for EFI and the prompt, and retry on a key.
+SPDX-License-Identifier: GPL-2.0+
+
+diff --git a/board/apple/mac/mac.env b/board/apple/mac/mac.env
+--- a/board/apple/mac/mac.env
++++ b/board/apple/mac/mac.env
+@@ -1,4 +1,12 @@
+ stdin=serial,usbkbd,spikbd,mtpkbd
+-stdout=vidconsole,serial
+-stderr=vidconsole,serial
+-boot_targets=nvme usb
++stdout=serial
++stderr=serial
++boot_targets=usb
++unos_show=setenv stdout vidconsole,serial && setenv stderr vidconsole,serial
++unos_retry=bootflow select; run unos_show;
++    pause 'No UNOS stick found. Plug it into a USB-C port, then press any key to try again. To start macOS, hold the power button.';
++    setenv stdout serial; setenv stderr serial; usb reset
++unos_boot=while true; do
++    bootmeth order efi && bootflow scan && bootflow select 0 &&
++    run unos_show && bootflow boot;
++    run unos_retry; done
+diff --git a/configs/apple_m1_defconfig b/configs/apple_m1_defconfig
+--- a/configs/apple_m1_defconfig
++++ b/configs/apple_m1_defconfig
+@@ -7,7 +7,8 @@
+ CONFIG_BOOTDELAY=1
+ # CONFIG_AUTOBOOT_KEYED is not set
+ # CONFIG_AUTOBOOT_MENU_SHOW is not set
+-CONFIG_BOOTCOMMAND="bootflow scan -b"
++CONFIG_BOOTCOMMAND="run unos_boot"
++CONFIG_CMD_PAUSE=y
+ CONFIG_USE_PREBOOT=y
+ CONFIG_SYS_CBSIZE=256
+ CONFIG_SYS_PBSIZE=276
+diff --git a/common/main.c b/common/main.c
+--- a/common/main.c
++++ b/common/main.c
+@@ -78,6 +78,8 @@ void main_loop(void)
+ 		panic("Failed to boot");
+ 	}
+ 
++	if (env_get("unos_show"))
++		run_command("run unos_show", 0);
+ 	cli_loop();
+ 
+ 	panic("No CLI available");
