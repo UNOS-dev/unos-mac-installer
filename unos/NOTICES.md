@@ -28,15 +28,16 @@ the MIT notice. The MIT terms in LICENSE apply to those portions. The
 only addition to each loader is the separate UNOS logo payload. Later
 m1n1 is GPL-2.0. Do not substitute a newer build under these notices.
 
-Keep all upstream third-party terms with the release. These include tinf
-(zlib licence), XZ Embedded (public domain / 0BSD), Rust libraries
-(MIT or Apache-2.0), rust-fatfs 4eccb50 (MIT), uuid 1.23.4 (MIT or Apache-2.0) and
-sha1_smol 1.0.1 (BSD-3-Clause). The binary strings are only a partial inventory.
-Obtain the full bundled notices for both exact m1n1 revisions from the
-release maintainer before distribution. The build does not retrieve
-m1n1 source or collect those notices. Preserve the Python and wheel
-licence files. Apple firmware comes from the Mac during setup and is
-not included in these release archives.
+licenses/m1n1 holds m1n1's licence, its list of included work and the
+texts they name. They are the same at both revisions. Every part offers a
+permissive choice, which this release uses where GPL is the other option.
+licenses/rust holds the terms of the Rust libraries in m1n1's lock file:
+bitflags 2.13.0, log 0.4.33 and uuid 1.23.4 (MIT or Apache-2.0),
+rust-fatfs 4eccb50 (MIT) and sha1_smol 1.0.1 (BSD-3-Clause, stage 2 only).
+Both loaders still contain m1n1's built-in Asahi Linux logo, which is not
+shown. Keep these folders, the Python licence and the wheel licences with
+the release. Apple firmware comes from the Mac during setup and is not
+included in these release archives.
 
 ## Release checklist
 

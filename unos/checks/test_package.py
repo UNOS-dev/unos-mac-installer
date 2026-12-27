@@ -23,12 +23,13 @@ class Package(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "repo"
             root.mkdir()
-            for name in ("src", "scripts", "asahi_firmware", "dl", "unos/boot", "unos/logo"):
+            for name in ("src", "scripts", "asahi_firmware", "dl", "unos/boot", "unos/logo", "unos/licenses/m1n1"):
                 (root / name).mkdir(parents=True)
             for name in ("build.sh", "unos/build-package.sh", "unos/boot/package.py",
                          "unos/boot/make_boot.py", "unos/logo/logo.bin"):
                 shutil.copy(UNOS.parent / name, root / name)
-            for name in ("LICENSE", "unos/NOTICES.md", "unos/boot/COPYING", "unos/logo/unos.icns"):
+            for name in ("LICENSE", "unos/NOTICES.md", "unos/boot/COPYING", "unos/logo/unos.icns",
+                         "unos/licenses/m1n1/LICENSE"):
                 (root / name).write_text("fake")
             (root / "src/asahi_firmware").symlink_to("../asahi_firmware")
             (root / "scripts/unos-mac.sh").write_text("@VERSION@ @SHA256@")
@@ -61,6 +62,7 @@ class Package(unittest.TestCase):
                 self.assertIn(expected, result.stdout)
                 self.assertEqual((root / "releases/unos-mac.sh").read_text(), "1.2 " + expected)
             with tarfile.open(archive) as tar:
+                self.assertEqual(tar.extractfile("./licenses/m1n1/LICENSE").read(), b"fake")
                 self.assertEqual(tar.extractfile("./installer_data.json").read(), b"{}")
                 with zipfile.ZipFile(io.BytesIO(tar.extractfile("./os/unos-boot.zip").read())) as z:
                     self.assertEqual(z.namelist(), ["esp/", "esp/m1n1/", "esp/m1n1/boot.bin"])

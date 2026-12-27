@@ -4,7 +4,7 @@ UNOS runs from your USB stick. Setup adds two small startup partitions to the in
 
 Based on the [Asahi Linux installer](https://github.com/AsahiLinux/asahi-installer). UNOS Setup for Mac is **not made or supported by the Asahi Linux project**. For UNOS help, see [unos.dev](https://unos.dev).
 
-**Development status** — tested with simulated disks only. The release script in this checkout has placeholders and refuses to start. Hardware installation, startup and removal still need validation.
+**Development status:** tested with simulated disks and in an emulator only. No Mac has run it yet. `scripts/unos-mac.sh` is a template and refuses to start until a release build fills it in.
 
 ## Using a released copy
 
@@ -33,15 +33,16 @@ If setup stops early, run it again from macOS and choose **Clean up an unfinishe
 
 Run `python3 -m unittest discover -s tests` from the repository root with Python 3.13. Tests use fake commands, temporary folders and simulated partition tables. They include `sh -n` syntax checks. No administrator access, network or installation is required.
 
-For a release build, use the UNOS packaging changes and the released m1n1 stage 1 binary with only the documented logo payload appended. Do not fetch or build m1n1 source. With the prepared binary and UNOS icon available, the upstream build entry point is
+For a release, build U-Boot as described in `unos/boot/README.md`, then run
 
 ```sh
-M1N1_STAGE1=/path/to/m1n1.bin LOGO=/path/to/unos.icns ./build.sh
+unos/build-package.sh VERSION u-boot-nodtb.bin.gz
+unos/make-source-bundle.sh VERSION build-apple
 ```
 
-The upstream build alone is incomplete in this checkout. The UNOS packaging step must include `unos/installer_data.json` as `installer_data.json` and the boot package as `os/unos-boot.zip` in the archive. The ZIP needs `esp/m1n1/boot.bin`. Setup reads these locally. Apple files still come from Apple.
+The first writes `releases/installer-VERSION.tar.gz` and a filled-in `releases/unos-mac.sh`. The second writes the matching source code, which must be published with it. See `unos/NOTICES.md`. The m1n1 programs are Asahi's released files with only the UNOS logo added. Do not fetch or build m1n1 source.
 
-For release, replace `@VERSION@` and `@SHA256@` in a copy of `scripts/unos-mac.sh` with the version and lowercase SHA-256 of the final archive. The expected URL is `https://unos.dev/mac-setup/installer-<version>.tar.gz`. Use `UNOS_SETUP_BASE` to override the HTTPS download folder. The script also accepts `UNOS_SETUP_PACKAGE=/path/file.tar.gz` with the same checksum check.
+The script downloads `https://unos.dev/mac-setup/installer-VERSION.tar.gz` and checks its SHA-256. Use `UNOS_SETUP_BASE` for another HTTPS folder, or `UNOS_SETUP_PACKAGE=/path/file.tar.gz` for a local copy with the same check.
 
 For an authorized hardware preview, set `UNOS_DRY_RUN=1` on the shell running the release script. The bootstrap still prepares its private temporary folder and Python environment. The scan may leave System and Preboot volumes mounted read-only. Setup prints the first change it would make, such as resizing macOS or adding a partition, and stops there. This cannot preview steps that depend on that change.
 

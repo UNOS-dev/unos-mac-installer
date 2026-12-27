@@ -13,6 +13,7 @@ def package(root, stage, boot, output):
     json.loads(metadata.read_bytes())
     for path in (metadata, root / "LICENSE", root / "unos/NOTICES.md", root / "unos/boot/COPYING"):
         shutil.copyfile(path, stage / path.name)
+    shutil.copytree(root / "unos/licenses", stage / "licenses", dirs_exist_ok=True)
     (stage / "os").mkdir(exist_ok=True)
     name = "esp/m1n1/boot.bin"
     with zipfile.ZipFile(stage / "os/unos-boot.zip", "w") as archive:
