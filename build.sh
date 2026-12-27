@@ -10,9 +10,8 @@ PYTHON_PKG=python-$PYTHON_VER-macos11.pkg
 PYTHON_URI="https://www.python.org/ftp/python/$PYTHON_VER/$PYTHON_PKG"
 
 LIBFFI_VER=3.5.2
-LIBFFI_MANIFEST_URI="https://ghcr.io/v2/homebrew/core/libffi/manifests/$LIBFFI_VER"
 LIBFFI_BASE_URI="https://ghcr.io/v2/homebrew/core/libffi/blobs"
-LIBFFI_TARGET_OS="macOS 26"
+LIBFFI_SHA=564ce412bbf20deb184e488fe9b1cbf94b5c770965e48567c829a5f580141a95
 LIBFFI_PKG="libffi-$LIBFFI_VER-macos.tar.gz"
 
 PYCRYPTO_URI="https://files.pythonhosted.org/packages/e5/56/d194340cc4a57535e82e1bee9e89667ac4b7c13b5d3f59686deae3094dd5/cryptography-50.0.2-cp311-abi3-macosx_11_0_arm64.whl"
@@ -26,6 +25,9 @@ CFFI_PKG="cffi-2.0.0-cp313-cp313-macosx_11_0_arm64.whl"
 
 PYCPARSER_URI="https://files.pythonhosted.org/packages/a0/e3/59cd50310fc9b59512193629e1984c1f95e5c8ae6e5d8c69532ccc65a7fe/pycparser-2.23-py3-none-any.whl"
 PYCPARSER_PKG="pycparser-2.23-py3-none-any.whl"
+
+CERTIFI_PKG=certifi-2026.11.20-py3-none-any.whl
+CERTIFI_URI="https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/$CERTIFI_PKG"
 
 M1N1="$PWD/m1n1"
 ARTWORK="$PWD/artwork"
@@ -43,7 +45,9 @@ mkdir -p "$PACKAGE/bin"
 
 echo "Determining version..."
 
-[ -d .git ] && VER=$(git describe --always --dirty --tags)
+if [ -z "$VER" ] && [ -e .git ]; then
+    VER=$(git describe --always --dirty --tags)
+fi
 
 if [ -z "$VER" ]; then
     if [ -e version.tag ]; then
@@ -60,66 +64,31 @@ echo "Downloading installer components..."
 
 cd "$DL"
 
-echo " - Python"
+fetch() {
+    file=$1 url=$2 digest=$3
+    shift 3
+    if [ ! -e "$file" ]; then
+        curl -fsSL "$@" -o "$file.part" "$url"
+        mv "$file.part" "$file"
+    fi
+    python3 - "$file" "$digest" <<'PYTHON'
+import hashlib, pathlib, sys
+if hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() != sys.argv[2]:
+    sys.exit("SHA-256 mismatch for " + sys.argv[1])
+PYTHON
+}
 
-if [ -e "$PYTHON_PKG" ]; then
-    echo "Using existing $PYTHON_PKG"
-else
-    wget -Nc "$PYTHON_URI"
-fi
-
-echo " - libffi"
-
-if [ -e "$LIBFFI_PKG" ]; then
-    echo "Using existing $LIBFFI_PKG"
-else
-    # get a JSON with an anonymous token
-    token=$(curl -s "https://ghcr.io/token?service=ghcr.io&scope=repository%3Ahomebrew/core/go%3Apull" | jq -jr ".token")
-
-    digest=$( \
-        curl -s \
-        -H "Authorization: Bearer ${token}" \
-        -H 'Accept: application/vnd.oci.image.index.v1+json' \
-        $LIBFFI_MANIFEST_URI \
-        | jq -r '[.manifests[] |
-                select(.platform.architecture == "arm64"
-                and .platform."os.version" == "'"$LIBFFI_TARGET_OS"'")
-            ] | first | .annotations."sh.brew.bottle.digest"' \
-    )
-
-    curl -L -o "$LIBFFI_PKG" \
-        -H "Authorization: Bearer ${token}" \
-        -H 'Accept: application/vnd.oci.image.index.v1+json' \
-        "$LIBFFI_BASE_URI/sha256:$digest"
-fi
-
-if [ -e "$PYCRYPTO_PKG" ]; then
-    echo "Using existing $PYCRYPTO_PKG"
-else
-    curl -L -o "$PYCRYPTO_PKG" "$PYCRYPTO_URI"
-fi
-
-if [ -e "$TYPING_EXTS_PKG" ]; then
-    echo "Using existing $TYPING_EXTS_PKG"
-else
-    curl -L -o "$TYPING_EXTS_PKG" "$TYPING_EXTS_URI"
-fi
-
-if [ -e "$CFFI_PKG" ]; then
-    echo "Using existing $CFFI_PKG"
-else
-    curl -L -o "$CFFI_PKG" "$CFFI_URI"
-fi
-
-if [ -e "$PYCPARSER_PKG" ]; then
-    echo "Using existing $PYCPARSER_PKG"
-else
-    curl -L -o "$PYCPARSER_PKG" "$PYCPARSER_URI"
-fi
+fetch "$PYTHON_PKG" "$PYTHON_URI" 3053592af66128269efab37fe7851a4894920b27c442aeec99ce4d34d17c07e3
+fetch "$LIBFFI_PKG" "$LIBFFI_BASE_URI/sha256:$LIBFFI_SHA" "$LIBFFI_SHA" -H 'Authorization: Bearer QQ=='
+fetch "$PYCRYPTO_PKG" "$PYCRYPTO_URI" fa8f5efb344d6908a1ce62f4a24e2e5780f825d6f53f5f50ec5ffacac72936cb
+fetch "$TYPING_EXTS_PKG" "$TYPING_EXTS_URI" 481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
+fetch "$CFFI_PKG" "$CFFI_URI" 45d5e886156860dc35862657e1494b9bae8dfa63bf56796f2fb56e1679fc0bca
+fetch "$PYCPARSER_PKG" "$PYCPARSER_URI" e5c6e8d3fbad53479cab09ac03729e0a9faf2bee3db8208a550daf5af81a5934
+fetch "$CERTIFI_PKG" "$CERTIFI_URI" 7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f
 
 if [ -r "$M1N1_STAGE1" ]; then
     echo "Using '$M1N1_STAGE1' as m1n1 stage1"
-elif [ ! -r "$M1N1/Makefile" ]; then
+elif [ -n "$UNOS_BOOT" ] || [ ! -r "$M1N1/Makefile" ]; then
     echo "m1n1 missing, did you forget to update the submodules?"
     exit 1
 else
@@ -134,12 +103,12 @@ fi
 
 echo "Copying files..."
 
-cp -r "$SRC"/* "$PACKAGE/"
+cp -RP "$SRC"/* "$PACKAGE/"
 rm "$PACKAGE/asahi_firmware"
 cp -r "$AFW" "$PACKAGE/"
 if [ -r "$LOGO" ]; then
     cp "$LOGO" "$PACKAGE/logo.icns"
-elif [ ! -r "$ARTWORK/logos/icns/AsahiLinux_logomark.icns" ]; then
+elif [ -n "$UNOS_BOOT" ] || [ ! -r "$ARTWORK/logos/icns/AsahiLinux_logomark.icns" ]; then
     echo "artwork missing, did you forget to update the submodules?"
     exit 1
 else
@@ -157,21 +126,26 @@ echo "Extracting Python framework..."
 
 mkdir -p "$PACKAGE/Frameworks/Python.framework"
 
-# test if libarchive's bsdtar is capable of extracting the payload
-# libarchive 3.7.2 (Ubuntu 24.04) is broken while 3.8.5 (Ubuntu 26.04) works
-if $(bsdtar -tf "$DL/$PYTHON_PKG" Python_Framework.pkg/Payload > /dev/null); then
-    bsdtar -xOf "$DL/$PYTHON_PKG" Python_Framework.pkg/Payload | zcat | \
-        cpio -i -D "$PACKAGE/Frameworks/Python.framework"
+# Some libarchive versions misread XAR paths. The inner gzip/cpio
+# archive works directly with bsdtar, including on macOS.
+payload=Python_Framework.pkg/Payload
+if command -v xar >/dev/null; then
+    xar -xf "$DL/$PYTHON_PKG" "$payload"
+elif bsdtar -tf "$DL/$PYTHON_PKG" "$payload" >/dev/null 2>&1; then
+    bsdtar -xf "$DL/$PYTHON_PKG" "$payload"
 else
-    7z x -so "$DL/$PYTHON_PKG" Python_Framework.pkg/Payload | zcat | \
-        cpio -i -D "$PACKAGE/Frameworks/Python.framework"
+    7z x "$DL/$PYTHON_PKG" "$payload"
 fi
+bsdtar -xf "$payload" -C Frameworks/Python.framework
+rm "$payload"
+rmdir Python_Framework.pkg
 
 cd "$PACKAGE/Frameworks/Python.framework/Versions/Current"
 
 echo "Moving in libffi..."
 
 mv "$PACKAGE/libffi/$LIBFFI_VER/lib/"libffi*.dylib lib/
+cp "$PACKAGE/libffi/$LIBFFI_VER/LICENSE" "$PACKAGE/LICENSE.libffi"
 rm -rf "$PACKAGE/libffi"
 
 echo "Slimming down Python..."
@@ -187,8 +161,10 @@ rm -f _test* _tkinter*
 
 echo "Copying certificates..."
 
-certs="$(python3 -c 'import certifi; print(certifi.where())')"
-cp "$certs" "$PACKAGE/Frameworks/Python.framework/Versions/Current/etc/openssl/cert.pem"
+python3 -m zipfile -e "$DL/$CERTIFI_PKG" "$PACKAGE/certs"
+cp "$PACKAGE/certs/certifi/cacert.pem" "$PACKAGE/Frameworks/Python.framework/Versions/Current/etc/openssl/cert.pem"
+cp "$PACKAGE"/certs/certifi-*.dist-info/licenses/LICENSE "$PACKAGE/LICENSE.certifi"
+rm -rf "$PACKAGE/certs"
 
 echo "Packaging installer..."
 
@@ -203,7 +179,11 @@ echo "$VER" > version.tag
 PKGFILE="$RELEASES/installer-$VER.tar.gz"
 LATEST="$RELEASES/latest"
 
-tar czf "$PKGFILE" .
+if [ -n "$UNOS_BOOT" ]; then
+    python3 "$SRC/../unos/boot/package.py" "$UNOS_BOOT" "$PKGFILE"
+else
+    tar czf "$PKGFILE" .
+fi
 echo "$VER" > "$LATEST"
 
 echo
