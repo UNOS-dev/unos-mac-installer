@@ -158,18 +158,42 @@ def model_name(device_class):
     return device_class.lower().removesuffix("ap")
 
 
-def ran_here(folder, device_class):
-    """Whether this folder holds the record of a good UNOS start on this Mac model."""
+def worked(folder, device_class):
+    """The steps that worked when UNOS started this Mac model, from the record in this folder."""
     path = Path(folder) / PASSED
     model = model_name(device_class)
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
-        return False
+        return []
     lines = path.read_text(encoding="ascii", errors="replace").splitlines()
     # UNOS itself ignores a file that is cut short or goes on after End. Files
     # of version 1 could list a step that had been skipped, so they don't count.
     # With no step between the model and End, nothing is known to work.
-    return (len(lines) >= 5 and lines[0] == "UNOS Mac steps that worked, 2"
+    good = (len(lines) >= 5 and lines[0] == "UNOS Mac steps that worked, 2"
             and lines[2] == f"Mac apple,{model}" and lines[-1] == "End" and lines.count("End") == 1)
+    return lines[3:-1] if good else []
+
+
+def ran_here(folder, device_class):
+    return bool(worked(folder, device_class))
+
+
+def listed(steps, name):
+    return any(step.startswith(name + ": ") for step in steps)
+
+
+def keyboard_ok(steps, device_class):
+    # UNOS never lists the keyboard on the J415, where it is known to work.
+    return model_name(device_class) == "j415" or listed(steps, "Mac keyboard")
+
+
+def limits(steps):
+    """What will not work on this Mac yet, in words."""
+    found = []
+    if not listed(steps, "Mac trackpad"):
+        found.append("The trackpad did not work in UNOS on this Mac. You will need a USB mouse.")
+    if not (listed(steps, "Own tables") and listed(steps, "Apps")):
+        found.append("Added apps will not run in UNOS on this Mac yet.")
+    return found
 
 
 class WrongCode(Exception):

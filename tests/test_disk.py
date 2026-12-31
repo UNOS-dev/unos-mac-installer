@@ -25,7 +25,10 @@ PASSED = """UNOS Mac steps that worked, 2
 UNOS 0.1.0 build 0123abcd
 Mac apple,j414c
 Mac clock: try 1 is good
+Mac keyboard: try 2 is good
+Mac trackpad: way 6 did its work
 Own tables: try 1 is good
+Apps: try 1 is good
 End
 """
 
@@ -245,6 +248,24 @@ class InternalDisk(test_removal.Removal):
             path.unlink() if text is None else path.write_text(text)
             self.assertFalse(self.add())
             self.assertEqual(self.dutil.commands, [])
+
+    def test_steps_that_did_not_work(self):
+        def drop(*names):
+            return "".join(l for l in PASSED.splitlines(True) if not l.startswith(names))
+        path = self.stick / "MACPARTS.TXT"
+        path.write_text(drop("Mac keyboard"))
+        self.assertFalse(self.add())
+        self.assertEqual(self.dutil.commands, [])
+        self.assertEqual(self.typed.call_count, 0)
+        self.assertTrue(d.keyboard_ok(["Own tables: try 1 is good"], "J415AP"))
+        steps = lambda: d.worked(self.stick, "j414cap")
+        path.write_text(PASSED)
+        self.assertEqual(d.limits(steps()), [])
+        for names, count in ((["Mac trackpad"], 1), (["Own tables"], 1), (["Apps"], 1), (["Mac trackpad", "Apps"], 2)):
+            path.write_text(drop(*names))
+            self.assertEqual(len(d.limits(steps())), count)
+        self.add()
+        self.assertEqual(self.state().state, "ready")
 
     def test_code(self):
         self.typed.side_effect = ["wrong", "", "right"]

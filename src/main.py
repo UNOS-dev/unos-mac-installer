@@ -713,6 +713,13 @@ class InstallerMain:
             p_message("Start this Mac from the stick once and wait for the desktop. Then shut UNOS down,")
             p_message("come back to macOS with the stick plugged in, and try again.")
             return False
+        steps = unos_disk.worked(proof, model)
+        if not unos_disk.keyboard_ok(steps, model):
+            p_warning("The keyboard did not work when UNOS started this Mac, so setup will not put UNOS on it.")
+            p_message("Nothing was changed. You can still start UNOS from the stick.")
+            return False
+        for text in unos_disk.limits(steps):
+            p_warning(text)
         server = release = None
         for _ in range(3):
             self.flush_input()
