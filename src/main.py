@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: MIT
 import unos_run
-import os, os.path, sys, termios, json, getpass
+import os, os.path, re, sys, termios, json, getpass
 from dataclasses import dataclass, replace
 
 import unos_disk, unos_install, unos_trackpad, unos_journal
@@ -703,19 +703,45 @@ class InstallerMain:
             self.dutil.remount_rw(osi.system)
             unos_disk.forget(osi.system)
             disk = None
-        p_message("UNOS is copied from your UNOS stick. First start this Mac from that stick, to see that it works here.")
-        sticks = list(unos_trackpad.usb_roots(self.dutil))
-        if not sticks:
-            p_warning("No UNOS stick found. Plug it in and try again.")
+        model = self.sysinfo.device_class
+        # A start from a stick shows which parts of UNOS work on this Mac.
+        root = self.dutil.mount(disk.part.name) if disk and disk.state == "ready" else None
+        sticks = [s for s in unos_trackpad.usb_roots(self.dutil) if unos_disk.ran_here(s, model)]
+        proof = sticks[0] if sticks else root if root and unos_disk.ran_here(root, model) else None
+        if not proof:
+            p_warning("UNOS has not started this Mac from a UNOS stick yet, or that stick is not plugged in.")
+            p_message("Start this Mac from the stick once and wait for the desktop. Then shut UNOS down,")
+            p_message("come back to macOS with the stick plugged in, and try again.")
             return False
-        stick = sticks[self.choice("Copy UNOS from which stick?", [str(s) for s in sticks]) if len(sticks) > 1 else 0]
-        files = unos_disk.stick_files(stick)
+        server = release = None
+        for _ in range(3):
+            self.flush_input()
+            # Read directly, so the code never reaches the log.
+            code = getpass.getpass("Download code (not shown as you type): ").strip()
+            try:
+                if not re.fullmatch(r"[!-~]{1,64}", code):
+                    raise unos_disk.WrongCode
+                server = unos_disk.Server(code, model)
+                release = server.release()
+                break
+            except unos_disk.WrongCode:
+                p_error("That code did not work.")
+            except unos_disk.NotReady:
+                p_warning("UNOS is not ready for this Mac model yet. It still runs from a UNOS stick.")
+                return False
+            except OSError:
+                p_error("Could not reach unos.dev. Check your internet connection and try again.")
+                return False
+        if not release:
+            return False
+        new_version, files = release
+        size = sum(f["size"] for f in files.values())
         if disk:
-            p_message(f"This updates UNOS on {disk.part.name} ({ssize(disk.part.size)}) from {stick}.")
+            p_message(f"This updates UNOS on {disk.part.name} ({ssize(disk.part.size)}) to version {new_version}.")
         else:
             p_message(f"This adds a partition of {ssize(unos_disk.SYSTEM_SIZE)} after the UNOS startup files.")
             p_message("macOS and your files stay as they are. UNOS will write only to its own partition.")
-        p_message(f"Setup copies {ssize(sum(files.values()))} from {stick}. A UNOS stick that is plugged in still starts first.")
+        p_message(f"Setup downloads UNOS {new_version} ({ssize(size)}). A UNOS stick that is plugged in still starts first.")
         p_warning("UNOS on a Mac is a test version. It keeps its settings, but files you save in it are lost when it shuts down.")
         if not self.yesno("Continue?"):
             return True
@@ -738,9 +764,30 @@ class InstallerMain:
             elif not (self.dutil.get("info", "-plist", disk.part.name).get("FilesystemType") == "msdos"):
                 unos_disk.erase(self.dutil, disk)
         root = self.dutil.mount(disk.part.name)
-        for name, size in files.items():
-            p_progress(f"Copying and checking {name} ({ssize(size)})...")
-            version = unos_disk.copy(name, stick, root)
+        ready = []
+        for name in unos_disk.FILES:
+            total = files[name]["size"]
+            p_progress(f"Downloading and checking {name} ({ssize(total)})...")
+            shown = -1
+
+            def progress(done):
+                nonlocal shown
+                if done * 100 // total != shown:
+                    shown = done * 100 // total
+                    print(f"\r  {shown}%", end="", flush=True)
+            ready.append(server.fetch(files[name], root, progress))
+            print()
+        # Swap only when both are here, so an update cannot leave a mixed pair.
+        for new, dest in ready:
+            new.replace(dest)
+        if str(proof) != str(root):
+            unos_disk.copy(unos_disk.PASSED, proof, root)
+        # Carry settings over once. Never the old report or device tree: UNOS
+        # reads its report to decide what to leave off.
+        if sticks and not os.path.exists(os.path.join(root, unos_disk.SETTINGS)):
+            saved = sticks[0] / unos_disk.SETTINGS
+            if saved.is_file() and not saved.is_symlink() and saved.stat().st_size <= 1 << 20:
+                unos_disk.copy(unos_disk.SETTINGS, sticks[0], root)
         zone, minutes = unos_disk.time_zone()
         unos_disk.write_text(root, "UTC-OFFSET.TXT", str(minutes))
         if zone:
@@ -752,7 +799,7 @@ class InstallerMain:
                 or unos_disk.identify(osi.system, record, self.refresh()) != disk):
             raise ValueError("The partitions changed. Setup stopped.")
         unos_disk.point_startup(efi, disk.part.uuid)
-        replace(disk, state="ready", version=version).write(osi.system)
+        replace(disk, state="ready", version=new_version).write(osi.system)
         p_success("UNOS is on this Mac. Remove any UNOS stick, restart, and choose UNOS in startup options.")
         return False
 

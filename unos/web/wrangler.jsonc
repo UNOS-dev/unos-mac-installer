@@ -11,5 +11,9 @@
     { "pattern": "unos.dev/mac-setup", "zone_name": "unos.dev" },
     { "pattern": "unos.dev/mac-setup/*", "zone_name": "unos.dev" }
   ],
-  "r2_buckets": [{ "binding": "FILES", "bucket_name": "unos-apps" }]
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "unos-apps" },
+    // Never unos-apps: apps.unos.dev serves everything in that one.
+    { "binding": "PRIVATE", "bucket_name": "unos-mac-private" }],
+  // The code itself is a secret: wrangler secret put CODE
+  "ratelimits": [{ "name": "TRIES", "namespace_id": "4401", "simple": { "limit": 30, "period": 60 } }]
 }

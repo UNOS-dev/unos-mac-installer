@@ -100,7 +100,8 @@ def main():
                 subprocess.run(["fdtput", "-t", "s", tree, "/chosen", "unos,system-partition", name], check=True)
             make_disk(folder / "disk.img", args.loader, args.apps)
             extra = ["-drive", f"if=none,id=disk,format=raw,file={folder}/disk.img",
-                     "-device", "nvme,drive=disk,serial=1,logical_block_size=4096,physical_block_size=4096"]
+                     "-device", "nvme,drive=disk,serial=1,logical_block_size=4096,physical_block_size=4096",
+                     "-trace", "pci_nvme_flush_ns", "-D", args.out / "flushes.log"]
         if args.loader and (not disk or args.case == "both"):
             make_stick(folder / "stick.img", args.loader)
             extra += ["-drive", f"if=none,id=stick,format=raw,file={folder}/stick.img", "-device", "usb-storage,drive=stick"]
@@ -157,6 +158,8 @@ def main():
                 for i in range(1, 25):
                     picture(f"{i:02}.png")
                     time.sleep(2)
+                if disk and "pci_nvme_flush_ns" not in (args.out / "flushes.log").read_text():
+                    raise RuntimeError("UNOS wrote its report but the disk was never told to flush")
             else:
                 wait("Hit any key")
                 picture("1-searching.png")

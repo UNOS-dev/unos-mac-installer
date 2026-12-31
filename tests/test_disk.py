@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: MIT
 import contextlib
+import hashlib
 import io
+import json
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import main
+import urllib.error
 from unittest.mock import Mock, patch
 from uuid import uuid4
 import zipfile
@@ -16,6 +19,49 @@ import unos_trackpad
 from diskutil import DiskUtil, Partition
 from main import InstallerMain
 from unos_space import EFI_SIZE, STUB_SIZE
+
+
+PASSED = """UNOS Mac steps that worked, 1
+UNOS 0.1.0 build 0123abcd
+Mac apple,j414c
+Mac clock: try 1 is good
+Own tables: try 1 is good
+End
+"""
+
+
+class FakeServer:
+    """Answers as the web program does. `broken` counts answers to cut short."""
+    code, broken = "right", 0
+
+    def __init__(self):
+        self.asked, self.objects = [], {}
+        self.release(b"loader" * 1000, b"apps" * 5000)
+
+    def release(self, loader, apps):
+        files = []
+        for name, data in zip(d.FILES, (apps, b"licence texts", loader), strict=True):
+            parts = [data[i:i + 7000] for i in range(0, len(data), 7000)]
+            digest = lambda b: hashlib.sha256(b).hexdigest()
+            self.objects.update({digest(p): p for p in parts})
+            files.append(dict(name=name, size=len(data), sha256=digest(data), parts=[dict(sha256=digest(p), size=len(p)) for p in parts]))
+        self.loader, self.apps = loader, apps
+        self.manifest = dict(version="1.0", model="j414c", files=files)
+
+    def __call__(self, request, timeout):
+        name = request.full_url.removeprefix(d.SERVER + "/")
+        self.asked.append(name)
+        fail = lambda n: urllib.error.HTTPError(request.full_url, n, "", {}, None)
+        if request.get_header("X-unos-code") != self.code:
+            raise fail(401)
+        if name == "j414c.json" and self.manifest:
+            return io.BytesIO(json.dumps(self.manifest).encode())
+        if name not in self.objects:
+            raise fail(404)
+        if self.broken:
+            self.broken -= 1
+            return io.BytesIO(self.objects[name][:100])
+        return io.BytesIO(self.objects[name])
 
 
 class FakeDisk:
@@ -74,15 +120,21 @@ class InternalDisk(test_removal.Removal):
             path.mkdir(parents=True)
         (self.efi_root / "m1n1/boot.bin").write_bytes(b"old startup")
         (self.efi_root / "UNOS/TPMTFW-J414C.BIN").write_bytes(b"trackpad")
-        (self.stick / d.LOADER).write_bytes(b"loader" * 1000)
-        (self.stick / "UNOSAPPS.IMG").write_bytes(b"apps" * (1 << 19))
+        self.server = FakeServer()
+        self.enterContext(patch.object(d.Server.__init__, "__defaults__", (d.SERVER, self.server)))
+        self.enterContext(patch("unos_disk.time.sleep"))
+        self.typed = self.enterContext(patch("main.getpass.getpass", return_value="right"))
         (self.stick / "MACHINE.DTB").write_bytes(b"private")
+        (self.stick / "UNOS-REPORT.TXT").write_bytes(b"old report")
+        (self.stick / "UNOS-SET.BIN").write_bytes(b"from the stick")
         free = Partition(self.efi.name, self.efi.offset + self.efi.size, 9_000_000_000, True, None)
         self.table[-1].offset += free.size
         self.table.insert(-1, free)
         self.before = [replace(p) for p in self.table]
         self.dutil = FakeDisk(self.table, {self.efi.uuid: self.efi_root, "new": self.unos_root})
+        (self.stick / "MACPARTS.TXT").write_text(PASSED)
         self.setup = Mock()
+        self.setup.sysinfo.device_class = "j414cAP"
         self.setup.dutil, self.setup.parts, self.setup.refresh = self.dutil, self.table, lambda: self.table
         self.setup.yesno.return_value = True
         self.enterContext(contextlib.chdir(root))
@@ -105,19 +157,26 @@ class InternalDisk(test_removal.Removal):
         disk = self.state()
         self.assertEqual((disk.state, disk.part.name), ("ready", "disk0s9"))
         self.assertEqual(self.newfs.call_args.args[0][-1], "/dev/rdisk0s9")
-        for name in d.FILES:
-            self.assertEqual((self.unos_root / name).read_bytes(), (self.stick / name).read_bytes())
+        self.assertEqual((self.unos_root / d.LOADER).read_bytes(), self.server.loader)
+        self.assertEqual((self.unos_root / "UNOSAPPS.IMG").read_bytes(), self.server.apps)
+        self.assertEqual((self.unos_root / "LICENSES.TXT").read_bytes(), b"licence texts")
+        self.assertEqual(list(self.unos_root.rglob("*.NEW")), [])
         self.assertEqual((self.unos_root / "TPMTFW-J414C.BIN").read_bytes(), b"trackpad")
         self.assertTrue((self.unos_root / "UTC-OFFSET.TXT").exists())
         self.assertFalse((self.unos_root / "MACHINE.DTB").exists())
+        self.assertFalse((self.unos_root / "UNOS-REPORT.TXT").exists())
+        self.assertIn("j414c", (self.unos_root / "MACPARTS.TXT").read_text())
+        self.assertEqual((self.unos_root / "UNOS-SET.BIN").read_bytes(), b"from the stick")
         self.assertEqual((self.efi_root / "m1n1/boot.bin").read_bytes(),
                          b"new startup" + f"chosen.unos,system-partition={disk.part.uuid}\n".encode())
         self.assertEqual((self.efi_root / "m1n1/boot.old").read_bytes(), b"old startup")
         # Updating keeps the partition, its settings, and never formats again.
         (self.unos_root / "UNOS-SET.BIN").write_bytes(b"settings")
-        (self.stick / d.LOADER).write_bytes(b"newer")
+        # and need no stick, because UNOS has already run here.
+        self.server.release(b"newer", self.server.apps)
         commands = len(self.dutil.commands)
-        self.add()
+        with patch.object(unos_trackpad, "usb_roots", lambda _: iter([])):
+            self.add()
         self.assertEqual((self.unos_root / d.LOADER).read_bytes(), b"newer")
         self.assertEqual((self.unos_root / "UNOS-SET.BIN").read_bytes(), b"settings")
         self.assertEqual((len(self.dutil.commands), self.newfs.call_count), (commands, 1))
@@ -149,7 +208,7 @@ class InternalDisk(test_removal.Removal):
         # It is ours, so setup finishes it without a second partition.
         self.dutil.fail = None
         self.dutil.get = lambda *_: {}
-        with patch("unos_disk.copy", side_effect=OSError), self.assertRaises(OSError):
+        with patch.object(d.Server, "fetch", side_effect=OSError), self.assertRaises(OSError):
             self.add()
         self.assertEqual((self.efi_root / "m1n1/boot.bin").read_bytes(), b"old startup")
         self.add()
@@ -178,11 +237,57 @@ class InternalDisk(test_removal.Removal):
         self.table[i] = replace(good, name="disk0s4")  # a new number alone is fine
         self.assertEqual(self.state().part.name, "disk0s4")
 
-    def test_stick_must_be_complete(self):
-        (self.stick / "UNOSAPPS.IMG").unlink()
+    def test_stick_must_have_started_this_mac(self):
+        self.assertTrue(d.ran_here(self.stick, "j414cap"))
+        for text in (PASSED.replace("j414c", "j415"), PASSED.replace("j414c", "j414"), PASSED.replace("End\n", ""),
+                     PASSED + "more\n", PASSED.replace(", 1", ", 2"), "", None):
+            path = self.stick / "MACPARTS.TXT"
+            path.unlink() if text is None else path.write_text(text)
+            self.assertFalse(self.add())
+            self.assertEqual(self.dutil.commands, [])
+
+    def test_code(self):
+        self.typed.side_effect = ["wrong", "", "right"]
+        self.add()
+        self.assertEqual(self.state().state, "ready")
+        self.assertNotIn("right", " ".join(self.server.asked))
+
+    def test_refused_before_any_change(self):
+        def refused(error=None):
+            with self.assertRaises(error) if error else contextlib.nullcontext():
+                self.assertFalse(self.add())
+            self.assertEqual(self.dutil.commands, [])
+            self.assertIsNone(self.state())
+        self.typed.return_value = "wrong"
+        refused()
+        self.assertEqual(self.typed.call_count, 3)
+        self.typed.return_value = "right"
+        good = self.server.manifest
+        self.server.manifest = None  # this model is not switched on
+        refused()
+        for change in (dict(model="j415"), dict(files=good["files"][:1]), dict(files=[dict(good["files"][0], name="../x"), *good["files"][1:]]),
+                       dict(files=[dict(good["files"][0], size=5), *good["files"][1:]])):
+            self.server.manifest = dict(good, **change)
+            refused(ValueError)
+
+    def test_broken_download(self):
+        self.server.broken = 2
+        self.add()
+        self.assertEqual((self.unos_root / "UNOSAPPS.IMG").read_bytes(), self.server.apps)
+        # A stop during an update leaves the old pair in place, and keeps good parts.
+        old = self.server.loader, self.server.apps
+        self.server.release(b"L" * 6000, b"new " * 5000)
+        parts = [p["sha256"] for p in self.server.manifest["files"][0]["parts"]]
+        lost = self.server.objects.pop(parts[2])
         with self.assertRaises(ValueError):
             self.add()
-        self.assertEqual(self.dutil.commands, [])
+        self.assertEqual(((self.unos_root / d.LOADER).read_bytes(), (self.unos_root / "UNOSAPPS.IMG").read_bytes()), old)
+        self.server.objects[parts[2]] = lost
+        self.server.asked.clear()
+        self.add()
+        self.assertNotIn(parts[0], self.server.asked)
+        self.assertEqual((self.unos_root / "UNOSAPPS.IMG").read_bytes(), self.server.apps)
+        self.assertEqual(self.state().state, "ready")
 
 
 # The inherited removal tests already run in their own file.

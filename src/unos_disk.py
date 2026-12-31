@@ -7,11 +7,15 @@ says which partition is ours, so it is never found by its name.
 from dataclasses import asdict, dataclass, replace
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import tempfile
+import time
+import urllib.error
+import urllib.request
 from uuid import UUID
 import zipfile
 
@@ -25,10 +29,14 @@ LABEL = "UNOS"
 VARIABLE = "chosen.unos,system-partition"
 MIN_FREE = SYSTEM_SIZE + 2 * TOLERANCE
 LOADER = "EFI/BOOT/BOOTAA64.EFI"
-FILES = ("UNOSAPPS.IMG", LOADER)  # The loader goes last: it makes the partition startable.
+FILES = ("UNOSAPPS.IMG", "LICENSES.TXT", LOADER)  # The loader goes last: it makes the partition startable.
 BLOCK = 1 << 20
-# The Macs UNOS itself knows. The startup files alone support more.
+# The Macs UNOS knows. The server decides which of them get a version, so a model
+# is switched on only after UNOS has run there from a stick.
 MODELS = ("j413ap", "j414cap", "j415ap", "j493ap")
+SERVER = "https://unos.dev/mac-setup/unos"
+SETTINGS = "UNOS-SET.BIN"
+PASSED = "MACPARTS.TXT"  # UNOS writes it on a stick start: the model and the steps that worked.
 
 
 @dataclass(frozen=True)
@@ -145,39 +153,121 @@ def erase(dutil, record):
                  stdout=unos_run.PIPE)
 
 
-def stick_files(root):
-    """What UNOS needs from its stick, with sizes. Reports and settings stay there."""
-    found = {}
-    for name in FILES:
-        path = Path(root) / name
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f"This UNOS stick has no {name}. Use the stick that starts UNOS on this Mac.")
-        found[name] = path.stat().st_size
-    require(all(0 < n < 1 << 32 for n in found.values()) and sum(found.values()) <= SYSTEM_SIZE // 2)
-    return found
+def model_name(device_class):
+    """J414cAP is j414c, as in the device tree."""
+    return device_class.lower().removesuffix("ap")
+
+
+def ran_here(folder, device_class):
+    """Whether this folder holds the record of a good UNOS start on this Mac model."""
+    path = Path(folder) / PASSED
+    model = model_name(device_class)
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
+        return False
+    lines = path.read_text(encoding="ascii", errors="replace").splitlines()
+    # UNOS itself ignores a file that is cut short or goes on after End.
+    return (len(lines) >= 4 and lines[0] == "UNOS Mac steps that worked, 1"
+            and lines[2] == f"Mac apple,{model}" and lines[-1] == "End" and lines.count("End") == 1)
+
+
+class WrongCode(Exception):
+    pass
+
+
+class NotReady(Exception):
+    pass
+
+
+class Server:
+    """The private download. The code goes in a header, never in an address or a log."""
+
+    def __init__(self, code, model, base=SERVER, open_url=urllib.request.urlopen):
+        require(base.startswith("https://"))
+        self.code, self.model, self.base, self.open_url = code, model_name(model), base, open_url
+
+    def get(self, name):
+        request = urllib.request.Request(f"{self.base}/{name}", headers={"X-UNOS-Code": self.code, "User-Agent": "UNOS-Setup"})
+        try:
+            return self.open_url(request, timeout=60)
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                raise WrongCode from None
+            if e.code == 404:
+                raise NotReady from None
+            raise
+
+    def release(self):
+        """What to install on this model. Raises ValueError unless it is complete and fits."""
+        with self.get(f"{self.model}.json") as f:
+            data = json.loads(f.read(65536))
+        files = {f["name"]: f for f in data["files"]}
+        require(isinstance(data["version"], str) and re.fullmatch(r"[A-Za-z0-9 ._-]{1,64}", data["version"]))
+        require(data["model"] == self.model and set(files) == set(FILES) and len(data["files"]) == len(FILES))
+        for file in files.values():
+            for item in (file, *file["parts"]):
+                require(type(item["size"]) is int and 0 < item["size"] < 1 << 32 and re.fullmatch(r"[0-9a-f]{64}", item["sha256"]))
+            require(file["parts"] and sum(p["size"] for p in file["parts"]) == file["size"])
+        require(sum(f["size"] for f in files.values()) <= SYSTEM_SIZE // 3)  # old and new side by side
+        return data["version"], files
+
+    def part(self, part, out, start, progress):
+        """One part at `start` in the open file. Tries again from its beginning."""
+        for attempt in range(4):
+            out.seek(start)
+            out.truncate()
+            hasher, done = hashlib.sha256(), 0
+            try:
+                with self.get(part["sha256"]) as source:
+                    while done <= part["size"] and (block := source.read(BLOCK)):
+                        hasher.update(block)
+                        out.write(block)
+                        done += len(block)
+                        progress(start + min(done, part["size"]))
+                if (done, hasher.hexdigest()) == (part["size"], part["sha256"]):
+                    return
+            except (WrongCode, NotReady):
+                break  # a newer version replaced this one, or the code changed
+            except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError):
+                pass
+            if attempt < 3:
+                time.sleep(5 * attempt)
+        raise ValueError("The download stopped or did not arrive correctly. Run setup again to go on from here.")
+
+    def fetch(self, file, root, progress=lambda done: None):
+        """Download beside the old file, keeping good parts of an earlier try."""
+        dest = Path(root) / file["name"]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        new = dest.with_suffix(".NEW")
+        with open(new, "r+b" if new.exists() else "w+b") as out:
+            start, kept = 0, True
+            for part in file["parts"]:
+                if kept:
+                    out.seek(start)
+                    kept = hashlib.sha256(out.read(part["size"])).hexdigest() == part["sha256"]
+                if not kept:
+                    self.part(part, out, start, progress)
+                start += part["size"]
+            out.truncate(start)
+            out.flush()
+            fcntl.fcntl(out.fileno(), fcntl.F_FULLFSYNC)
+        with open(new, "rb") as f:
+            fcntl.fcntl(f.fileno(), fcntl.F_NOCACHE, 1)
+            if hashlib.file_digest(f, "sha256").hexdigest() != file["sha256"]:
+                f.close()
+                new.unlink()
+                raise ValueError(f"{file['name']} was not saved correctly. Run setup again.")
+        return new, dest
 
 
 def copy(name, source, root):
-    """Write beside the old file, read both back from disk, then swap."""
-    source, dest = Path(source) / name, Path(root) / name
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    temp = dest.with_name("UNOS-NEW.TMP")
-    hasher = hashlib.sha256()
-    try:
-        with open(source, "rb") as src, open(temp, "wb") as out:
-            while block := src.read(BLOCK):
-                hasher.update(block)
-                out.write(block)
-            out.flush()
-            fcntl.fcntl(out.fileno(), fcntl.F_FULLFSYNC)
-        with open(temp, "rb") as f:
-            fcntl.fcntl(f.fileno(), fcntl.F_NOCACHE, 1)
-            if hashlib.file_digest(f, "sha256").hexdigest() != hasher.hexdigest():
-                raise ValueError(f"{name} did not copy correctly. Try again.")
-        temp.replace(dest)
-    finally:
-        temp.unlink(missing_ok=True)
-    return hasher.hexdigest()
+    data = (Path(source) / name).read_bytes()
+    dest = Path(root) / name
+    temp = dest.with_suffix(".NEW")
+    with open(temp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    temp.replace(dest)
 
 
 def write_text(root, name, text):

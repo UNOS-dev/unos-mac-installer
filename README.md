@@ -1,6 +1,6 @@
 # UNOS Setup for Mac
 
-Setup adds two small startup partitions to a Mac's internal drive, so the Mac can start UNOS from a USB stick. On Macs that UNOS knows, setup can then copy UNOS from that stick to its own partition, so it starts without the stick. Setup does not make a USB stick for you.
+Setup adds two small startup partitions to a Mac's internal drive, so the Mac can start UNOS from a USB stick. On Macs that UNOS knows, setup can then download UNOS to its own partition, so it starts without the stick. Setup does not make a USB stick for you.
 
 Based on the [Asahi Linux installer](https://github.com/AsahiLinux/asahi-installer). UNOS Setup for Mac is **not made or supported by the Asahi Linux project**. For UNOS help, see [unos.dev](https://unos.dev).
 
@@ -17,9 +17,11 @@ Based on the [Asahi Linux installer](https://github.com/AsahiLinux/asahi-install
 
 ## Putting UNOS on the Mac
 
-First start the Mac from its UNOS stick and check that UNOS works there. Then run setup again from macOS with the stick plugged in and choose **Put UNOS on this Mac**. This needs about 8 GB of free space straight after the startup partitions, and is offered only on the models listed in `src/unos_disk.py`.
+First start the Mac from its UNOS stick and check that UNOS works there. UNOS then writes `MACPARTS.TXT` on the stick, and setup stops without it, or if it names another model. Then run setup again from macOS with the stick plugged in and choose **Put UNOS on this Mac**. This needs about 8 GB of free space straight after the startup partitions, and is offered only on the models listed in `src/unos_disk.py`.
 
-Setup adds an 8 GB FAT partition, copies UNOS and its apps from the stick, reads the copies back to check them, and adds the time zone and the trackpad file. Reports, settings and device information on the stick are not copied. Last, it writes the ID of that partition into the startup program's settings, and keeps the earlier startup program as `m1n1/boot.old`. A UNOS stick that is plugged in still starts first. The same choice, now called **Update UNOS on this Mac**, copies a newer version from a stick and keeps the settings.
+Setup asks for the download code, adds an 8 GB FAT partition, downloads UNOS and its apps from unos.dev, and checks every part and the saved files. If the download stops, run setup again and it goes on from there. Setup carries over the settings from the stick the first time, and adds `MACPARTS.TXT`, the time zone and the trackpad file. Reports and device information are not copied. Last, it writes the ID of that partition into the startup program's settings, and keeps the earlier startup program as `m1n1/boot.old`. A UNOS stick that is plugged in still starts first. The same choice, now called **Update UNOS on this Mac**, downloads a newer version and keeps the settings. The old version stays in place until the new one is complete.
+
+The download is a private test. The server decides which Mac models get a version. `unos/web/` holds the web program, its settings and `make_release.py`, which prepares a build. The code is a secret on the server and is not in this repository.
 
 UNOS on a Mac keeps its settings. Files saved in it are lost when it shuts down.
 

@@ -1,6 +1,7 @@
 UNOS Setup for Mac, 2026-12-30. Start UNOS from a USB stick, or else from
 the one internal partition that the device tree names. Restore screen output
-for EFI and the prompt, and retry on a key.
+for EFI and the prompt, and retry on a key. Flush the NVMe cache after
+each write.
 SPDX-License-Identifier: GPL-2.0+
 
 diff --git a/board/apple/mac/mac.env b/board/apple/mac/mac.env
@@ -61,3 +62,34 @@ diff --git a/common/main.c b/common/main.c
  	cli_loop();
  
  	panic("No CLI available");
+diff --git a/drivers/nvme/nvme.c b/drivers/nvme/nvme.c
+--- a/drivers/nvme/nvme.c
++++ b/drivers/nvme/nvme.c
+@@ -828,7 +828,26 @@
+ static ulong nvme_blk_write(struct udevice *udev, lbaint_t blknr,
+ 			    lbaint_t blkcnt, const void *buffer)
+ {
+-	return nvme_blk_rw(udev, blknr, blkcnt, (void *)buffer, false);
++	struct nvme_ns *ns = dev_get_priv(udev);
++	struct nvme_command c;
++	ulong done;
++
++	done = nvme_blk_rw(udev, blknr, blkcnt, (void *)buffer, false);
++	if (!done || !(ns->dev->vwc & 1))
++		return done;
++
++	/*
++	 * The drive may still hold this in its own cache. Neither the EFI
++	 * nor the FAT code asks for a flush, so do it after each write.
++	 */
++	memset(&c, 0, sizeof(c));
++	c.common.opcode = nvme_cmd_flush;
++	c.common.nsid = cpu_to_le32(ns->ns_id);
++	if (nvme_submit_sync_cmd(ns->dev->queues[NVME_IO_Q], &c, NULL,
++				 IO_TIMEOUT))
++		return 0;
++
++	return done;
+ }
+ 
+ static const struct blk_ops nvme_blk_ops = {

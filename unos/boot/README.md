@@ -112,6 +112,8 @@ the pinned input, substituting only the chosen gzip in custom mode.
   in m1n1/boot.bin, without the zeros that end a list: stage 1 adds its own
   variables and the zeros behind it (chainload.c), and stage 2 reads them
   in order (payload.c). Without the variable the disk is left alone.
+* The NVMe driver sends a flush after each write. UNOS records a step on
+  the disk before it tries it, and that line must survive a power cut.
 * A loader that fails or returns runs unos_failed: a message, a key and a
   full restart. In QEMU, usb reset after an EFI program had run stopped
   U-Boot with a memory check (dlmalloc do_check_chunk).
