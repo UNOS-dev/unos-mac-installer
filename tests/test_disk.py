@@ -159,7 +159,7 @@ class InternalDisk(test_removal.Removal):
         self.assertEqual(self.newfs.call_args.args[0][-1], "/dev/rdisk0s9")
         self.assertEqual((self.unos_root / d.LOADER).read_bytes(), self.server.loader)
         self.assertEqual((self.unos_root / "UNOSAPPS.IMG").read_bytes(), self.server.apps)
-        self.assertEqual((self.unos_root / "LICENSES.TXT").read_bytes(), b"licence texts")
+        self.assertEqual((self.unos_root / "EFI/BOOT/LICENSES.TXT").read_bytes(), b"licence texts")
         self.assertEqual(list(self.unos_root.rglob("*.NEW")), [])
         self.assertEqual((self.unos_root / "TPMTFW-J414C.BIN").read_bytes(), b"trackpad")
         self.assertTrue((self.unos_root / "UTC-OFFSET.TXT").exists())

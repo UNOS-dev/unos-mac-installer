@@ -4,7 +4,7 @@
 
     python3 unos/web/make_release.py BUILD-FOLDER VERSION MODEL... --out FOLDER
 
-BUILD-FOLDER holds EFI/BOOT/BOOTAA64.EFI, UNOSAPPS.IMG and LICENSES.TXT. MODEL is a name from
+BUILD-FOLDER holds EFI/BOOT/BOOTAA64.EFI, EFI/BOOT/LICENSES.TXT and UNOSAPPS.IMG. MODEL is a name from
 the device tree, such as j414c. Only name models where that build has run from a
 stick. The folder gets parts named by their SHA-256 and one MODEL.json each.
 """
@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 
 PART = 100 << 20
-FILES = ("UNOSAPPS.IMG", "LICENSES.TXT", "EFI/BOOT/BOOTAA64.EFI")
+FILES = ("UNOSAPPS.IMG", "EFI/BOOT/LICENSES.TXT", "EFI/BOOT/BOOTAA64.EFI")
 
 
 def main():

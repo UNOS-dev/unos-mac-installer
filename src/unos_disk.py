@@ -29,7 +29,7 @@ LABEL = "UNOS"
 VARIABLE = "chosen.unos,system-partition"
 MIN_FREE = SYSTEM_SIZE + 2 * TOLERANCE
 LOADER = "EFI/BOOT/BOOTAA64.EFI"
-FILES = ("UNOSAPPS.IMG", "LICENSES.TXT", LOADER)  # The loader goes last: it makes the partition startable.
+FILES = ("UNOSAPPS.IMG", "EFI/BOOT/LICENSES.TXT", LOADER)  # The loader goes last: it makes the partition startable.
 BLOCK = 1 << 20
 # The Macs UNOS knows. The server decides which of them get a version, so a model
 # is switched on only after UNOS has run there from a stick.

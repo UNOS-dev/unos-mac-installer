@@ -4,6 +4,7 @@ from pathlib import Path
 import pwd
 import re
 import tempfile
+import unos_disk
 from unos_run import CalledProcessError
 
 PATTERN = re.compile(r"TPMTFW-[^/]+\.BIN")
@@ -67,6 +68,10 @@ def offer_usb(files, dutil, ask):
             for name, data in files.items():
                 if copy_file(root, name, data, ask):
                     print("Trackpad file copied and checked.")
+            # UNOS cannot ask macOS for the time zone, so the stick carries it.
+            zone = unos_disk.time_zone()[0]
+            if zone and not (root / "TIME-ZONE.TXT").exists():
+                unos_disk.write_text(root, "TIME-ZONE.TXT", zone + "\n")
             return
     print("You can copy the trackpad file to a UNOS stick later from the menu.")
 

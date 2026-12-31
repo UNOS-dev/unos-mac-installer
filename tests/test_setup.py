@@ -185,7 +185,10 @@ class Trackpad(QuietCase):
         files = trackpad.files_from_efi(self.root)
         self.assertEqual(files, {self.name: b"HIDF\0\xfftest"})
         stick.write_bytes(b"old")
-        trackpad.offer_usb(files, self.disk, Mock(side_effect=[True, False]))
+        (self.usb / "TIME-ZONE.TXT").unlink(missing_ok=True)
+        with patch("unos_disk.time_zone", return_value=("America/Chicago", -360)):
+            trackpad.offer_usb(files, self.disk, Mock(side_effect=[True, False]))
+        self.assertEqual((self.usb / "TIME-ZONE.TXT").read_text(), "America/Chicago\n")
         self.assertEqual(stick.read_bytes(), b"old")
         trackpad.offer_usb(files, self.disk, Mock(side_effect=[True, True]))
         self.assertEqual(stick.read_bytes(), b"HIDF\0\xfftest")
