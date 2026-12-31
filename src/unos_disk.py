@@ -167,7 +167,8 @@ def ran_here(folder, device_class):
     lines = path.read_text(encoding="ascii", errors="replace").splitlines()
     # UNOS itself ignores a file that is cut short or goes on after End. Files
     # of version 1 could list a step that had been skipped, so they don't count.
-    return (len(lines) >= 4 and lines[0] == "UNOS Mac steps that worked, 2"
+    # With no step between the model and End, nothing is known to work.
+    return (len(lines) >= 5 and lines[0] == "UNOS Mac steps that worked, 2"
             and lines[2] == f"Mac apple,{model}" and lines[-1] == "End" and lines.count("End") == 1)
 
 

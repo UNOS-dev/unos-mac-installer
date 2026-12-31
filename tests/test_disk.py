@@ -240,7 +240,7 @@ class InternalDisk(test_removal.Removal):
     def test_stick_must_have_started_this_mac(self):
         self.assertTrue(d.ran_here(self.stick, "j414cap"))
         for text in (PASSED.replace("j414c", "j415"), PASSED.replace("j414c", "j414"), PASSED.replace("End\n", ""),
-                     PASSED + "more\n", PASSED.replace("worked, 2", "worked, 1"), "", None):
+                     PASSED + "more\n", PASSED.replace("worked, 2", "worked, 1"), "\n".join(PASSED.splitlines()[:3] + ["End\n"]), "", None):
             path = self.stick / "MACPARTS.TXT"
             path.unlink() if text is None else path.write_text(text)
             self.assertFalse(self.add())
