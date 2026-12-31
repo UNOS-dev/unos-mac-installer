@@ -80,6 +80,7 @@ def identify(osi, parts):
             return None
         obj = json.loads(path.read_text())
         record = Install(**dict(obj, stub=Identity(**obj["stub"]), efi=Identity(**obj["efi"])))
+        record = locate(parts, record)
         if (type(record.format_version) is not int or record.format_version != 1
                 or not isinstance(record.installer_version, str) or not record.installer_version
                 or type(record.removing) is not bool or not datetime.fromisoformat(record.created).tzinfo
@@ -96,6 +97,28 @@ def identify(osi, parts):
 def require(condition):
     if not condition:
         raise ValueError("The partitions do not match the UNOS record. Setup stopped.")
+
+
+def locate(parts, record):
+    """Follow partitions by unique ID. macOS may number them differently after a restart."""
+    real = [p for p in parts if not p.free]
+    found = {}
+    for key in ("stub", "efi"):
+        old = getattr(record, key)
+        live = [Identity.of(p) for p in real if old and str(UUID(p.uuid)) == old.uuid]
+        if live:
+            # Everything except the number must still match.
+            require(len(live) == 1 and replace(live[0], name=old.name) == old)
+            found[key] = live[0]
+    if isinstance(record, Pending):
+        if record.creating == "stub":
+            area = [p.name for p in parts if p.free and (p.offset, p.size) == (record.offset, record.size)]
+            found["after"] = area[0] if area else record.after
+        elif "stub" in found:
+            index = [p.name for p in real].index(found["stub"].name)
+            require(index > 0)
+            found["after"] = real[index - 1].name
+    return replace(record, **found)
 
 
 def resolve_creation(parts, record):
@@ -139,7 +162,7 @@ def validate_pair(parts, record):
         require(before_end <= record.offset <= stub.offset <= before_end + TOLERANCE)
         require(abs(stub.size - STUB_SIZE) <= TOLERANCE and (efi or stub).end <= record.offset + record.size)
         # Nothing else may have been created in the selected free area.
-        require(all(p.name == stub.name or (efi and p.name == efi.name)
+        require(all(p.name == stub.name or (efi and str(UUID(p.uuid)) == efi.uuid)
                     for p in real if record.offset <= p.offset < record.offset + record.size))
         if efi:
             require(abs(efi.size - EFI_SIZE) <= TOLERANCE)
@@ -171,12 +194,13 @@ def validate_pair(parts, record):
         require(len(groups) == 1 and str(UUID(groups[0]["APFSVolumeGroupUUID"])) == record.vgid)
         require(sorted(roles) == allowed)
     require(efi.type == "EFI" and 0 < efi.size <= 1_000_000_000)
-    require(stub.name != efi.name and 0 <= efi.offset - stub.end <= TOLERANCE)
+    require(stub.uuid != efi.uuid and 0 <= efi.offset - stub.end <= TOLERANCE)
     require(not any(stub.end <= p.offset < efi.offset for p in real))
-    if efi.name in names:
-        require(Identity.of(real[names.index(efi.name)]) == efi)
+    if efi.uuid in ids:
+        require(Identity.of(real[ids.index(efi.uuid)]) == efi)
         return True
-    # Only a previously confirmed removal may resume without a live EFI.
+    # Only a previously confirmed removal may resume without a live EFI. Its old
+    # number may belong to another partition by now, so only the ID counts.
     require(record.removing and efi.uuid not in ids and vacant(parts, efi))
     return False
 
@@ -188,7 +212,7 @@ def vacant(parts, area):
 
 def plan(parts, record, mac, running):
     require(running and record is not None and mac.type == "Apple_APFS")
-    require(record.stub and mac.name != record.stub.name and (not record.efi or mac.name != record.efi.name))
+    require(record.stub and mac.uuid not in (record.stub.uuid, record.efi and record.efi.uuid))
     require(any(not p.free and p.name == mac.name and Identity.of(p) == mac for p in parts))
     has_efi = validate_pair(parts, record)
     commands = []

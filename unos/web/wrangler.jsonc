@@ -1,0 +1,15 @@
+{
+  "name": "unos-mac-setup",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  // Only these addresses. A route goes before the site's own program.
+  "routes": [
+    { "pattern": "unos.dev/mac", "zone_name": "unos.dev" },
+    { "pattern": "unos.dev/mac/", "zone_name": "unos.dev" },
+    { "pattern": "unos.dev/mac-setup", "zone_name": "unos.dev" },
+    { "pattern": "unos.dev/mac-setup/*", "zone_name": "unos.dev" }
+  ],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "unos-apps" }]
+}

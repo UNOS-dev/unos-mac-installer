@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>UNOS Setup for Mac</title>
+<meta name="description" content="Set up a Mac with Apple silicon to start UNOS.">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>.setup{padding:3rem 0}.setup li{margin:.6rem 0}.setup pre{overflow-x:auto;padding:1rem;border:1px solid currentColor;border-radius:8px;user-select:all}</style>
+</head>
+<body>
+<header><div class="wrap"><a class="mark" href="/">UNOS<i>.</i></a></div></header>
+<main><div class="wrap setup">
+<h1>UNOS Setup for Mac</h1>
+<p>This is a test version. It changes the partitions on your Mac's disk, so make a full backup first.</p>
+<p>You need an M1, M2 or M3 Mac with macOS 13.5 or later, an administrator account and a UNOS stick made for your Mac.</p>
+<ol>
+<li>Open Terminal in macOS and run this command.<pre>curl -fsSL https://unos.dev/mac | sh</pre></li>
+<li>Follow the steps on screen. Setup shows each change and asks before making it.</li>
+<li>Start your Mac from the UNOS stick and check that UNOS works.</li>
+<li>To keep UNOS on the Mac itself, run the same command again with the stick plugged in and choose <b>Put UNOS on this Mac</b>. Setup offers this only on Macs that UNOS knows.</li>
+</ol>
+<p>To remove UNOS, run the command again and choose <b>Remove UNOS</b>. macOS and your files stay in place.</p>
+<p>Based on the Asahi Linux installer. Not made or supported by the Asahi Linux project. The source is on <a href="https://github.com/UNOS-dev/unos-mac-installer">GitHub</a>.</p>
+</div></main>
+</body>
+</html>

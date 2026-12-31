@@ -67,7 +67,7 @@ class Setup(QuietCase):
             for preferred in (0, total - 6_200_123_456):
                 args = total, 70_000_000_000, preferred
                 maximum, overhead = space.resize_limits(*args)
-                for amount in (space.MIN_INSTALL_FREE, space.DEFAULT_SPACE, maximum):
+                for amount in (space.MIN_INSTALL_FREE, min(space.DEFAULT_SPACE, maximum), maximum):
                     size = space.macos_size(*args, amount)
                     self.assertEqual(size % space.PART_ALIGN, 0)
                     self.assertGreaterEqual(size, preferred)

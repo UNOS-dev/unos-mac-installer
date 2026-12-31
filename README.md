@@ -1,19 +1,27 @@
 # UNOS Setup for Mac
 
-UNOS runs from your USB stick. Setup adds two small startup partitions to the internal drive. It does not install UNOS itself on that drive or make a USB stick for you.
+Setup adds two small startup partitions to a Mac's internal drive, so the Mac can start UNOS from a USB stick. On Macs that UNOS knows, setup can then copy UNOS from that stick to its own partition, so it starts without the stick. Setup does not make a USB stick for you.
 
 Based on the [Asahi Linux installer](https://github.com/AsahiLinux/asahi-installer). UNOS Setup for Mac is **not made or supported by the Asahi Linux project**. For UNOS help, see [unos.dev](https://unos.dev).
 
-**Development status:** tested with simulated disks and in an emulator only. No Mac has run it yet. `scripts/unos-mac.sh` is a template and refuses to start until a release build fills it in.
+**Development status:** one MacBook Air (15-inch, M2) has been set up and starts UNOS from a stick. UNOS on the internal drive is tested with simulated disks and in an emulator only. `scripts/unos-mac.sh` is a template and refuses to start until a release build fills it in.
 
 ## Using a released copy
 
 1. Back up your Mac. You need a supported M1, M2 or M3 model, macOS 13.5 or later, an administrator account, internet access for Apple files and a prepared UNOS stick. M4, M5 and newer Macs are not supported. Some models need a later macOS update.
-2. In Terminal on macOS, run `curl -fsSL https://unos.dev/mac | sh` once the release is available. Enter your Mac password when asked.
-3. Choose **Add UNOS startup files in existing free space** if offered. Otherwise choose **Make space for UNOS beside macOS**. Enter how much space to set aside for UNOS. The default is 4 GB when available. Check the macOS sizes before and after, then confirm. Setup checks Apple’s files and asks separately before adding the partitions in the space just freed.
+2. In Terminal on macOS, run `curl -fsSL https://unos.dev/mac | sh`. Enter your Mac password when asked.
+3. Choose **Add UNOS startup files in existing free space** if offered. Otherwise choose **Make space for UNOS beside macOS**. Enter how much space to set aside for UNOS. The default is 12 GB when available, which leaves room to put UNOS itself on the Mac later. Check the macOS sizes before and after, then confirm. Setup checks Apple’s files and asks separately before adding the partitions in the space just freed.
 4. Confirm the two startup partitions and the change of startup disk. Setup keeps at least 38 GB free when shrinking macOS. If saved copies called snapshots block the change, finish pending updates and back up with Time Machine before trying again.
 5. On a laptop, allow setup to copy the Apple trackpad file to your stick. If the stick is absent, plug it in later and choose **Copy the trackpad file to a UNOS stick**. Setup also saves a copy in **Documents → UNOS trackpad file**. Keep this Apple file on your own Mac and stick. Setup sends no usage reports.
 6. Follow the prompts to shut down. Wait 25 seconds. Hold the power button until startup options appear and choose **UNOS**. If asked which volume to recover, choose your usual macOS volume. Follow the prompts to allow startup for UNOS and restart with the stick connected. Hold the power button at startup to choose macOS again.
+
+## Putting UNOS on the Mac
+
+First start the Mac from its UNOS stick and check that UNOS works there. Then run setup again from macOS with the stick plugged in and choose **Put UNOS on this Mac**. This needs about 8 GB of free space straight after the startup partitions, and is offered only on the models listed in `src/unos_disk.py`.
+
+Setup adds an 8 GB FAT partition, copies UNOS and its apps from the stick, reads the copies back to check them, and adds the time zone and the trackpad file. Reports, settings and device information on the stick are not copied. Last, it writes the ID of that partition into the startup program's settings, and keeps the earlier startup program as `m1n1/boot.old`. A UNOS stick that is plugged in still starts first. The same choice, now called **Update UNOS on this Mac**, copies a newer version from a stick and keeps the settings.
+
+UNOS on a Mac keeps its settings. Files saved in it are lost when it shuts down.
 
 ## Removing UNOS
 
@@ -26,7 +34,8 @@ If setup stops early, run it again from macOS and choose **Clean up an unfinishe
 ## What gets installed
 
 - A 2.5 GB Apple file system (APFS) volume group named UNOS holds the first startup program, m1n1 stage 1.
-- A 500 MB FAT partition called EFI holds m1n1 stage 2, U-Boot and Apple hardware files. U-Boot looks for `EFI/BOOT/BOOTAA64.EFI` on the stick.
+- A 500 MB FAT partition called EFI holds m1n1 stage 2, U-Boot and Apple hardware files. U-Boot looks for `EFI/BOOT/BOOTAA64.EFI` on the stick, and then on the one internal partition that setup named.
+- Only if you choose it, an 8 GB FAT partition holds UNOS. A record named `unos-disk.json` beside the setup record identifies it.
 - Setup requests 2,999,975,936 bytes for the partitions and allows another 64 MiB for alignment, for a minimum of 3,067,084,800 bytes. Extra space set aside stays free. UNOS reads the trackpad file only from the root of the stick it started from. Setup copies the complete file, including its HIDF header, with the folder removed and the filename capitalized. The file is also kept under `UNOS/` on EFI with a name such as `TPMTFW-J415.BIN`.
 
 ## Testing and building

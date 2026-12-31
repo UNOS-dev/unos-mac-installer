@@ -186,6 +186,59 @@ class Removal(unittest.TestCase):
         self.table[-1].offset = self.stub.offset + MIN_INSTALL_FREE
         return Partition("disk0s5", self.stub.offset, MIN_INSTALL_FREE, True, None)
 
+    def renumber(self, names):
+        """What a restart did on the first real Mac: same partitions, other numbers."""
+        for part, name in zip([p for p in self.table if not p.free], names, strict=True):
+            part.name = f"disk0s{name}"
+            if part.container:
+                part.container.update(DesignatedPhysicalStore=part.name,
+                                      PhysicalStores=[dict(DeviceIdentifier=part.name)])
+
+    def test_restart_renumbers(self):
+        self.renumber([1, 2, 3, 4, 5, 7, 8, 6])
+        record = u.identify(self.osi, self.table)
+        self.assertEqual((record.stub.name, record.efi.name), ("disk0s7", "disk0s8"))
+        self.assertEqual(u.plan(self.table, record, self.mac, True), [
+            ["eraseVolume", "free", "free", "disk0s8"], ["apfs", "deleteContainer", "disk0s7"]])
+        for part, field, value in ((self.stub, "size", STUB_SIZE + 1), (self.efi, "offset", self.efi.offset + 1),
+                                   (self.efi, "uuid", str(uuid4())), (self.stub, "type", "EFI")):
+            before = getattr(part, field)
+            setattr(part, field, value)
+            self.assertIsNone(u.identify(self.osi, self.table))
+            setattr(part, field, before)
+
+    def test_restart_during_removal(self):
+        u.begin_removal(self.record, self.osi.system)
+        gap = replace(self.efi, free=True, type=None, uuid=None)
+        self.table[6] = gap
+        # The recovery partition now has the number the removed EFI used to have.
+        self.renumber([1, 2, 3, 4, 5, 6, 7])
+        gap.name = self.stub.name
+        record = u.identify(self.osi, self.table)
+        self.assertEqual(u.plan(self.table, record, self.mac, True), [["apfs", "deleteContainer", "disk0s6"]])
+        # Here the APFS partition itself has that number.
+        self.renumber([1, 2, 3, 4, 5, 7, 8])
+        record = u.identify(self.osi, self.table)
+        self.assertEqual(u.plan(self.table, record, self.mac, True), [["apfs", "deleteContainer", "disk0s7"]])
+
+    def test_restart_during_setup(self):
+        area = self.pending_area()
+        j = journal.Journal(area)
+        j.before(area.name, self.stub.type)
+        # Nothing was created. Only the number before the free space changed.
+        parts = self.table[:5] + [area, self.table[7]]
+        parts[4].name = area.name = "disk0s9"
+        self.assertIsNone(u.resolve_creation(parts, u.locate(parts, journal.read())))
+        parts[4].name = area.name = "disk0s5"
+        j.after(self.stub)
+        self.table.pop(6)
+        self.renumber([1, 2, 3, 4, 7, 8, 6])
+        setup = self.scan_pending(self.table)
+        self.assertEqual(set(setup.choice.call_args.args[1]), {"c", "q"})
+        saved = journal.read()
+        self.assertEqual((saved.after, saved.stub.name), ("disk0s7", "disk0s8"))
+        self.assertEqual(u.plan(self.table, saved, self.mac, True), [["apfs", "deleteContainer", "disk0s8"]])
+
     def test_journal_lifecycle(self):
         area = self.pending_area()
         j = journal.Journal(area)

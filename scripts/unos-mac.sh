@@ -47,7 +47,7 @@ if true; then
     [ "${result%% *}" = "$SHA256" ] || fail "The download did not pass its safety check. Setup stopped."
     cd "$work"
     tar -xzf package.tar.gz
-    echo "Setup adds about 3 GB of startup files so you can run UNOS from USB."
+    echo "Setup adds about 3 GB of startup files so you can run UNOS from USB. Later it can also put UNOS on this Mac."
     echo "Back up your Mac first. Your partitions and startup settings stay as they are until you confirm."
     echo "Enter your Mac password if asked."
     exec caffeinate -dis sudo /usr/bin/env "UNOS_DRY_RUN=${UNOS_DRY_RUN:-0}" ./install.sh "$@"

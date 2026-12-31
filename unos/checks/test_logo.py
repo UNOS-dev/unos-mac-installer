@@ -74,7 +74,10 @@ class Logo(unittest.TestCase):
             size = sizes.pop(tag.decode())
             image = png(data[pos+8:pos+length], size)
             self.assertIn(ORANGE, image)
-            self.assertIn(bytes.fromhex("222222ff"), image)
+            # Nothing but orange: no tile and no dark edge around the mark.
+            for i in range(0, len(image), 4):
+                if image[i+3] > 32:
+                    self.assertLess(max(abs(a - b) for a, b in zip(image[i:i+3], ORANGE)), 12)
             for index in (0, size-1, size*(size-1), size*size-1):
                 self.assertEqual(image[4*index + 3], 0)
             pos += length

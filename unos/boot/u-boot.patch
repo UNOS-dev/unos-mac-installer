@@ -1,11 +1,12 @@
-UNOS Setup for Mac, 2026-12-26. Restrict automatic boot to USB EFI,
-restore screen output for EFI and the prompt, and retry on a key.
+UNOS Setup for Mac, 2026-12-30. Start UNOS from a USB stick, or else from
+the one internal partition that the device tree names. Restore screen output
+for EFI and the prompt, and retry on a key.
 SPDX-License-Identifier: GPL-2.0+
 
 diff --git a/board/apple/mac/mac.env b/board/apple/mac/mac.env
 --- a/board/apple/mac/mac.env
 +++ b/board/apple/mac/mac.env
-@@ -1,4 +1,15 @@
+@@ -1,4 +1,25 @@
  stdin=serial,usbkbd,spikbd,mtpkbd
 -stdout=vidconsole,serial
 -stderr=vidconsole,serial
@@ -15,14 +16,24 @@ diff --git a/board/apple/mac/mac.env b/board/apple/mac/mac.env
 +boot_targets=usb
 +unos_show=setenv stdout vidconsole,serial && setenv stderr vidconsole,serial
 +unos_retry=bootflow select; run unos_show;
++    if test -n "${unos_part}"; then
++    pause 'UNOS was not found on this Mac or on a USB stick. Press any key to try again. To start macOS, hold the power button.';
++    else
 +    pause 'No UNOS stick found. Plug it into a USB-C port, then press any key to try again. To start macOS, hold the power button.';
++    fi;
 +    setenv stdout serial; setenv stderr serial; usb reset
 +unos_failed=run unos_show;
 +    pause 'UNOS did not start. Press any key to restart this Mac. To start macOS, hold the power button.';
 +    reset
++unos_disk=setenv unos_part; setenv unos_number;
++    fdt addr ${fdtcontroladdr} && fdt get value unos_part /chosen unos,system-partition &&
++    nvme scan && part number nvme 0 ${unos_part} unos_number &&
++    load nvme 0:${unos_number} ${kernel_addr_r} EFI/BOOT/BOOTAA64.EFI
 +unos_boot=while true; do
 +    if bootmeth order efi && bootflow scan && bootflow select 0; then
 +    run unos_show; bootflow boot; run unos_failed; fi;
++    if run unos_disk; then
++    run unos_show; bootefi ${kernel_addr_r}; run unos_failed; fi;
 +    run unos_retry; done
 diff --git a/configs/apple_m1_defconfig b/configs/apple_m1_defconfig
 --- a/configs/apple_m1_defconfig

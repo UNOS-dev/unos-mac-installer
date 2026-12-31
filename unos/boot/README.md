@@ -2,7 +2,8 @@
 
 UNOS Setup for Mac is based on the Asahi Linux installer. It is not made
 or supported by the Asahi Linux project. The internal startup files let
-the Mac start UNOS from a USB stick.
+the Mac start UNOS from a USB stick, or from the one internal partition
+that setup names.
 
 ## Build and package
 
@@ -41,7 +42,7 @@ Review [the release checklist](../NOTICES.md) before distribution.
 To compare against upstream without changing U-Boot, run
 `python3.13 unos/boot/make_boot.py INSTALLER.tar.gz UEFI.zip OUT --stock-u-boot`.
 Stock mode retains the upstream boot policy, including internal targets.
-Never ship it as the USB-only build.
+Never ship it as the UNOS build.
 
 ## Logo and byte checks
 
@@ -104,6 +105,13 @@ the pinned input, substituting only the chosen gzip in custom mode.
 * An empty scan runs unos_retry: both outputs on for the message, a key,
   both back to serial, usb reset and a fresh scan. Bare bootflow select
   drops the old selection before the USB devices go away.
+* Without a USB loader, unos_disk reads /chosen/unos,system-partition from
+  the device tree and loads EFI/BOOT/BOOTAA64.EFI from the NVMe partition
+  with that unique ID, and no other. bootflow never looks at the disk.
+  Setup writes the ID as a chosen variable straight after the gzip member
+  in m1n1/boot.bin, without the zeros that end a list: stage 1 adds its own
+  variables and the zeros behind it (chainload.c), and stage 2 reads them
+  in order (payload.c). Without the variable the disk is left alone.
 * A loader that fails or returns runs unos_failed: a message, a key and a
   full restart. In QEMU, usb reset after an EFI program had run stopped
   U-Boot with a memory check (dlmalloc do_check_chunk).
@@ -124,8 +132,10 @@ python3 unos/checks/qemu_boot.py U-BOOT.BIN none OUT
 python3 unos/checks/qemu_boot.py U-BOOT.BIN prompt OUT
 python3 unos/checks/qemu_boot.py U-BOOT.BIN hello OUT --loader build-qemu/conout/EFI/BOOT/BOOTAA64.EFI
 python3 unos/checks/qemu_boot.py U-BOOT.BIN unos OUT --loader UNOS-BOOTAA64.EFI
+python3 unos/checks/qemu_boot.py U-BOOT.BIN unos-disk OUT --loader UNOS-BOOTAA64.EFI --apps UNOSAPPS.IMG
 ```
 
-and look at the pictures: nothing while searching, each message on the
+The cases disk, both, gone and unnamed take the same --loader as hello and
+check which partition was started. Then look at the pictures: nothing while searching, each message on the
 screen, the greeting on the screen, a usable prompt, and the UNOS desktop.
 QEMU has no m1n1 logo and cannot verify Apple's display handoff.

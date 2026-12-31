@@ -4,10 +4,12 @@ from util import align_down, align_up, psize
 PART_ALIGN = psize("1MiB")
 STUB_SIZE = align_down(psize("2.5GB"), PART_ALIGN)
 EFI_SIZE = align_up(psize("500MB"), PART_ALIGN)
+SYSTEM_SIZE = align_up(psize("8GB"), PART_ALIGN)
 TOLERANCE = 16 * PART_ALIGN
 MIN_INSTALL_FREE = STUB_SIZE + EFI_SIZE + 4 * TOLERANCE
 MIN_FREE_OS = psize("38GB")
-DEFAULT_SPACE = psize("4GB")
+# Room for the startup files and, later, UNOS itself.
+DEFAULT_SPACE = psize("12GB")
 
 
 def resize_limits(total, free, preferred):

@@ -2,7 +2,8 @@
 
 This is based on the Asahi Linux installer. It is not made or supported by
 the Asahi Linux project. It adds startup files for a UNOS USB stick.
-It does not install UNOS on the internal drive.
+It can copy UNOS from that stick to the internal drive. UNOS itself is
+not part of the release archive.
 
 ## Components and source
 

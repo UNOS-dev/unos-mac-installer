@@ -14,17 +14,15 @@ ICONS = {32: ("ic11",), 64: ("ic12",), 128: ("ic07",),
          256: ("ic08", "ic13"), 512: ("ic09", "ic14"), 1024: ("ic10",)}
 
 
-def render(size, tile):
+def render(size, icon):
     mark = ElementTree.parse(HERE / "mark.svg").getroot()
-    width = (24 if size <= 32 else 22) if tile else 26
+    width = 28 if icon else 26
     inset = (32 - width) / 2
     mark.attrib.update(x=str(inset), y=str(inset), width=str(width), height=str(width))
-    # Keep a fully transparent corner pixel even at 16 px.
-    radius = max(4, 112 / size)
-    bg = f'rx="{radius}" fill="#222222"' if tile else 'fill="black"'
+    # The startup icon is the mark alone; the boot logo needs an opaque black background.
+    bg = "" if icon else '<rect width="32" height="32" fill="black"/>'
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
-           f'<rect width="32" height="32" {bg}/>'
-           f'{ElementTree.tostring(mark, encoding="unicode")}</svg>')
+           f'{bg}{ElementTree.tostring(mark, encoding="unicode")}</svg>')
     large = check_output(["rsvg-convert", "-w", str(size * 4)], input=svg.encode())
     args = ["magick", "png:-", "-filter", "Box", "-resize", "25%", "-depth", "8", "-strip"]
     return check_output(args + ["rgba:-"], input=large)

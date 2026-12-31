@@ -4,7 +4,7 @@ import unos_run
 import os, os.path, sys, termios, json, getpass
 from dataclasses import dataclass, replace
 
-import unos_install, unos_trackpad, unos_journal
+import unos_disk, unos_install, unos_trackpad, unos_journal
 from unos_space import (STUB_SIZE, MIN_INSTALL_FREE, DEFAULT_SPACE, resize_limits, macos_size, neighbour)
 import system, osenum, diskutil, osinstall, asahi_firmware, m1n1, bugs
 from util import *
@@ -556,9 +556,10 @@ class InstallerMain:
             p_warning("There is not enough space to keep 38 GB free in macOS. Free some space and try again.")
             return False
 
+        p_message("Starting UNOS from a USB stick needs the minimum. To put UNOS on this Mac later, choose 12 GB or more.")
         p_message(f"Minimum about {ssize(MIN_INSTALL_FREE)}. Maximum about {ssize(maximum)}.")
-        p_message("Enter an amount such as 4 GB, or type min or max. Any extra space stays free.")
-        default = "4 GB" if maximum >= DEFAULT_SPACE else "max"
+        p_message("Enter an amount such as 12 GB, or type min or max. Any extra space stays free.")
+        default = "12 GB" if maximum >= DEFAULT_SPACE else "max"
         while True:
             amount = self.get_size("How much space should UNOS get?", default,
                                    min=MIN_INSTALL_FREE, max=maximum)
@@ -594,7 +595,7 @@ class InstallerMain:
     def main(self):
         p_message(f"{DISTRO} Setup for Mac")
         p_message("Based on the Asahi Linux installer. Not made or supported by the Asahi Linux project.")
-        p_message("This adds about 3 GB of startup files. UNOS runs from your USB stick.")
+        p_message("This adds about 3 GB of startup files. UNOS runs from your USB stick, or from its own partition on this Mac.")
         p_message(f"Back up your Mac before making changes. Help at {DISTRO_DOCS}")
         self.sysinfo = system.SystemInfo()
         self.device = DEVICES.get(self.sysinfo.device_class)
@@ -634,7 +635,15 @@ class InstallerMain:
             live = unos_journal.read() if pending else unos_install.identify(osi, parts)
             if live != record:
                 raise ValueError("The UNOS record changed. Setup stopped.")
-            return unos_install.plan(parts, record, mac, running)
+            commands = unos_install.plan(parts, record, mac, running)
+            if disk_state(parts):
+                commands.insert(0, ["eraseVolume", "free", "free", disk_state(parts).part.name])
+            return commands
+
+        def disk_state(parts):
+            """The record of UNOS's own partition while that partition exists."""
+            disk = None if pending else unos_disk.identify(osi.system, record, parts)
+            return disk if disk and disk.part and not unos_install.vacant(parts, disk.part) else None
 
         commands = checked(self.parts)
         p_message("macOS will become the startup disk. Setup will remove only these partitions.")
@@ -646,7 +655,9 @@ class InstallerMain:
         self.flush_input()
         if input_prompt("Type remove UNOS to continue: ") != "remove UNOS":
             return True
-        checked(self.refresh())
+        parts = self.refresh()
+        checked(parts)
+        disk = disk_state(parts)
         self.bless(self.cur_os)
         if not record.removing:
             checked(self.refresh())
@@ -655,11 +666,18 @@ class InstallerMain:
             else:
                 self.dutil.remount_rw(osi.system)
                 record = unos_install.begin_removal(record, osi.system)
+        if disk:
+            replace(disk, state="removing").write(osi.system)
         while commands:
             current = checked(self.refresh())
             if current != commands:
                 raise ValueError("The partitions changed. Removal stopped.")
             self.dutil.action(*commands.pop(0))
+            if disk:
+                if not unos_install.vacant(self.refresh(), disk.part):
+                    raise ValueError("The UNOS space is not free. Removal stopped.")
+                unos_disk.forget(osi.system)
+                disk = None
         parts = self.refresh()
         if not all(unos_install.vacant(parts, p) for p in (record.stub, record.efi) if p):
             p_warning("The UNOS space is not free. Setup stopped without resizing macOS.")
@@ -674,6 +692,70 @@ class InstallerMain:
         p_success("UNOS startup partitions removed.")
         return False
 
+    def action_disk(self, osi, record):
+        """Put UNOS on its own partition here, or bring it up to date."""
+        disk = unos_disk.identify(osi.system, record, self.parts)
+        if disk and disk.state == "removing":
+            p_warning("Removal was interrupted. Choose Remove UNOS to finish.")
+            return True
+        if disk and disk.part is None:
+            p_message("The earlier attempt to add the partition changed nothing.")
+            self.dutil.remount_rw(osi.system)
+            unos_disk.forget(osi.system)
+            disk = None
+        p_message("UNOS is copied from your UNOS stick. First start this Mac from that stick, to see that it works here.")
+        sticks = list(unos_trackpad.usb_roots(self.dutil))
+        if not sticks:
+            p_warning("No UNOS stick found. Plug it in and try again.")
+            return False
+        stick = sticks[self.choice("Copy UNOS from which stick?", [str(s) for s in sticks]) if len(sticks) > 1 else 0]
+        files = unos_disk.stick_files(stick)
+        if disk:
+            p_message(f"This updates UNOS on {disk.part.name} ({ssize(disk.part.size)}) from {stick}.")
+        else:
+            p_message(f"This adds a partition of {ssize(unos_disk.SYSTEM_SIZE)} after the UNOS startup files.")
+            p_message("macOS and your files stay as they are. UNOS will write only to its own partition.")
+        p_message(f"Setup copies {ssize(sum(files.values()))} from {stick}. A UNOS stick that is plugged in still starts first.")
+        p_warning("UNOS on a Mac is a test version. It keeps its settings, but files you save in it are lost when it shuts down.")
+        if not self.yesno("Continue?"):
+            return True
+        if unos_install.identify(osi, self.refresh()) != record or unos_disk.identify(osi.system, record, self.parts) != disk:
+            raise ValueError("The partitions changed. Setup stopped.")
+        parts = self.refresh()
+        if not disk:
+            if not unos_disk.space(parts, record):
+                raise ValueError("The free space changed. Setup stopped.")
+            unos_run.check(["diskutil", "addPartition", record.efi.name, f"%{unos_disk.TYPE}%", "%noformat%",
+                            str(unos_disk.SYSTEM_SIZE)])
+            self.dutil.remount_rw(osi.system)
+            p_progress("Adding the UNOS partition...")
+            disk = unos_disk.create(self.dutil, parts, record, osi.system)
+            unos_disk.erase(self.dutil, disk)
+        else:
+            self.dutil.remount_rw(osi.system)
+            if disk.state != "filling":
+                disk = replace(disk, state="filling").write(osi.system)
+            elif not (self.dutil.get("info", "-plist", disk.part.name).get("FilesystemType") == "msdos"):
+                unos_disk.erase(self.dutil, disk)
+        root = self.dutil.mount(disk.part.name)
+        for name, size in files.items():
+            p_progress(f"Copying and checking {name} ({ssize(size)})...")
+            version = unos_disk.copy(name, stick, root)
+        zone, minutes = unos_disk.time_zone()
+        unos_disk.write_text(root, "UTC-OFFSET.TXT", str(minutes))
+        if zone:
+            unos_disk.write_text(root, "TIME-ZONE.TXT", zone + "\n")
+        efi = self.dutil.mount(record.efi.name)
+        for name, data in unos_trackpad.files_from_efi(efi).items():
+            unos_trackpad.copy_file(root, name, data, lambda _: True)
+        if (unos_install.identify(osi, self.refresh()) != record
+                or unos_disk.identify(osi.system, record, self.refresh()) != disk):
+            raise ValueError("The partitions changed. Setup stopped.")
+        unos_disk.point_startup(efi, disk.part.uuid)
+        replace(disk, state="ready", version=version).write(osi.system)
+        p_success("UNOS is on this Mac. Remove any UNOS stick, restart, and choose UNOS in startup options.")
+        return False
+
     def main_loop(self):
         p_progress("Checking the internal disk...")
         self.dutil = diskutil.DiskUtil()
@@ -683,6 +765,8 @@ class InstallerMain:
         self.osinfo = osenum.OSEnum(self.sysinfo, self.dutil, self.sys_disk)
         try:
             original = pending = unos_journal.read()
+            if pending:
+                pending = unos_install.locate(self.parts, pending)
             if pending and pending.creating is not None:
                 pending = unos_install.resolve_creation(self.parts, pending)
                 if pending is None:
@@ -767,6 +851,21 @@ class InstallerMain:
             actions["7"] = "Show UNOS in startup options"
         if copies:
             actions["t"] = "Copy the trackpad file to a UNOS stick"
+        disks = []
+        if (self.sysinfo.boot_mode == "macOS"
+                and self.sysinfo.device_class.lower() in unos_disk.MODELS):
+            for osi, record in installs:
+                if record.removing:
+                    continue
+                try:
+                    state = unos_disk.identify(osi.system, record, self.parts)
+                except ValueError as e:
+                    p_warning(str(e))
+                    continue
+                if state or unos_disk.space(self.parts, record):
+                    disks.append((osi, record, state))
+        if len(disks) == 1:
+            actions["d"] = "Update UNOS on this Mac" if disks[0][2] and disks[0][2].state == "ready" else "Put UNOS on this Mac"
         if installs and self.sysinfo.boot_mode == "macOS":
             actions["x"] = "Remove UNOS"
         actions["q"] = "Quit"
@@ -777,10 +876,12 @@ class InstallerMain:
             return self.remove(installs)
         if act in ("v", "7", "m", "p") and not self.yesno(f"{actions[act]}?"):
             return True
-        if act in ("t", "v", "7", "m", "p"):
+        if act in ("t", "v", "7", "m", "p", "d"):
             parts = self.refresh()
             if any(unos_install.identify(osi, parts) != record for osi, record in installs):
                 raise ValueError("The UNOS partitions changed. Setup stopped.")
+        if act == "d":
+            return self.action_disk(*disks[0][:2])
         if act == "t":
             choices = [f"{o.label} ({o.partition.name})" for o in copies]
             osi = copies[self.choice("Choose a setup", choices) if len(copies) > 1 else 0]

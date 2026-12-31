@@ -31,6 +31,7 @@ run() {
         unos_show) eval "$unos_show" ;;
         unos_retry) eval "$unos_retry" ;;
         unos_failed) eval "$unos_failed" ;;
+        unos_disk) trace disk; return 1 ;;
         *) exit 2 ;;
     esac
 }
@@ -74,7 +75,7 @@ class Console(unittest.TestCase):
         screen = "vidconsole,serial vidconsole,serial"
         expected = []
         for attempt in (1, 2):
-            expected += [f"{attempt} scan serial serial", f"{attempt} pause {screen}",
+            expected += [f"{attempt} scan serial serial", f"{attempt} disk serial serial", f"{attempt} pause {screen}",
                          f"{attempt} reset serial serial"]
         expected += ["3 scan serial serial", f"3 ConOut {screen}", f"3 pause {screen}", f"3 restart {screen}"]
         self.assertEqual(result.stdout.splitlines(), expected)
