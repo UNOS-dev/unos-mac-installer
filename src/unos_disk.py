@@ -165,8 +165,9 @@ def ran_here(folder, device_class):
     if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
         return False
     lines = path.read_text(encoding="ascii", errors="replace").splitlines()
-    # UNOS itself ignores a file that is cut short or goes on after End.
-    return (len(lines) >= 4 and lines[0] == "UNOS Mac steps that worked, 1"
+    # UNOS itself ignores a file that is cut short or goes on after End. Files
+    # of version 1 could list a step that had been skipped, so they don't count.
+    return (len(lines) >= 4 and lines[0] == "UNOS Mac steps that worked, 2"
             and lines[2] == f"Mac apple,{model}" and lines[-1] == "End" and lines.count("End") == 1)
 
 

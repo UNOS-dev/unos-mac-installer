@@ -21,7 +21,7 @@ from main import InstallerMain
 from unos_space import EFI_SIZE, STUB_SIZE
 
 
-PASSED = """UNOS Mac steps that worked, 1
+PASSED = """UNOS Mac steps that worked, 2
 UNOS 0.1.0 build 0123abcd
 Mac apple,j414c
 Mac clock: try 1 is good
@@ -240,7 +240,7 @@ class InternalDisk(test_removal.Removal):
     def test_stick_must_have_started_this_mac(self):
         self.assertTrue(d.ran_here(self.stick, "j414cap"))
         for text in (PASSED.replace("j414c", "j415"), PASSED.replace("j414c", "j414"), PASSED.replace("End\n", ""),
-                     PASSED + "more\n", PASSED.replace(", 1", ", 2"), "", None):
+                     PASSED + "more\n", PASSED.replace("worked, 2", "worked, 1"), "", None):
             path = self.stick / "MACPARTS.TXT"
             path.unlink() if text is None else path.write_text(text)
             self.assertFalse(self.add())
